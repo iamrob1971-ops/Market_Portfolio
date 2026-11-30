@@ -109,7 +109,8 @@ async function generateResearch(profile,provider,key,model,history,context,web){
  const messages=history.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text).join("\n")}));
  if(profile!=="experimental"){
   const r=await fetch(origin+"/api/research/ask",{method:"POST",credentials:"include",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,messages,context,web}),signal:AbortSignal.timeout(120000)});
-  const d=await r.json();if(!r.ok)throw Error(d.error||"Azure HTTP "+r.status);return d;
+  const raw=await r.text();let d;try{d=JSON.parse(raw)}catch{throw Error("Azure research/ask HTTP "+r.status+" ("+(raw.trim()?"non-JSON response":"empty response")+")"+(r.redirected?" · redirected":"")+". Check Azure researchAsk invocation logs.");}
+  if(!r.ok)throw Error("Azure HTTP "+r.status+" · "+(d.error||"Research request failed"));if(!d.answer)throw Error("Azure returned no research answer.");return d;
  }
  if(!/^[a-zA-Z0-9._/-]{1,100}$/.test(model))throw Error("Invalid model ID.");
  const groq=provider==="groq",url=groq?"https://api.groq.com/openai/v1/chat/completions":"https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent";
