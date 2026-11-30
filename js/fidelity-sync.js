@@ -162,7 +162,7 @@ function buildReplacement(converted){
  if(!owner)throw Error("No primary owner group found.");
  const accountsToAdd=converted.map(x=>{
   const old=oldByProvider.get(x.id);
-  return {id:x.id,broker:"Fidelity",name:x.name,type:x.type,ownerId:old?.ownerId||owner.id,
+  return {id:x.id,broker:"Fidelity",name:old?.name||x.name,type:x.type,ownerId:old?.ownerId||owner.id,
    source:"snaptrade",connected:x.connected};
  });
  const newHoldings=[];
