@@ -258,7 +258,7 @@ el("fh-apply").onclick=async()=>{
    state.headerQuotes[q.symbol]={price:q.price,previousClose:q.previousClose??null,asof:q.asof,source:q.source};
   }
   for(let h of state.holdings.filter(h=>h.symbol.toUpperCase()===q.symbol&&h.kind!=="money"&&(!h.currency||h.currency==="USD"))){
-   if(h.source==="snaptrade"||state.accounts.some(a=>a.id===h.accountId&&a.connected?.provider==="snaptrade")){
+   if(["snaptrade","schwab"].includes(h.source)||state.accounts.some(a=>a.id===h.accountId&&["snaptrade","schwab"].includes(a.connected?.provider))){
     // Preserve broker prices/equity. Separate marketQuotes drives estimates.
     if(q.previousClose>0){h.previousClose=q.previousClose;h.previousCloseAsOf=q.asof;h.previousCloseSource=q.source;changed++}
     continue;
