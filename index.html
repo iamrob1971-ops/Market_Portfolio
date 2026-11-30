@@ -118,6 +118,9 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #holdings.holdings-dark .positive{color:#77cfa7}#holdings.holdings-dark .negative{color:#ff8f9b}
 #holdings.holdings-dark .holdings-config,#holdings.holdings-dark .empty{background:#1f2b3a;color:#b5c3d4;border-color:#324052}
 #holdings.holdings-dark .quote-time{color:#a8b7c8}
+
+.holding-account-label{display:block;width: min(32ch, 260px);max-width:260px;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+@media(max-width:700px){.holding-account-label{width:210px;max-width:210px}}
 </style></head><body>
 <header><div><h1>◈ Market Portfolio</h1><small>Local-first investment dashboard · Connected + manual</small></div><div class="row"><select class="top-select" id="ownerFilter" aria-label="Portfolio view"></select><button class="btn secondary" id="recalculate">↻ Recalculate</button></div></header>
 <main><div class="note">Portfolio records stay in this browser. Connected Fidelity and Schwab accounts use secured snapshots through Azure; other accounts may be manual. Broker-reported equity is used for connected account totals. Market quotes are maintained separately. Never enter brokerage credentials here.</div>
@@ -134,7 +137,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
  <div id="dashboardResearchPanel" class="dashboard-research-panel hidden"></div>
  <div class="dashboard-ticker-strip" id="dashboardMarketStrip" aria-label="Market indexes and commodities"></div>
  <div class="dashboard-hero">
-  <div class="dashboard-value"><div class="dashboard-value-top"><span class="dashboard-eyebrow">ESTIMATED PORTFOLIO VALUE</span><button type="button" id="dashboardPrivacyToggle" class="dashboard-icon-btn" aria-pressed="false">◉ Hide balances</button></div><div class="dashboard-big-number" id="dashboardHeadlineValue">—</div><div id="dashboardHeadlineMove" class="dashboard-movement"></div><small class="dashboard-fineprint">Market-adjusted estimate · not an official brokerage balance</small><div id="dashboardCheckpointTrend" class="dashboard-checkpoint-trend" aria-label="Saved checkpoint history"></div></div>
+  <div class="dashboard-value"><div class="dashboard-value-top"><span class="dashboard-eyebrow" id="dashboardValueScope">ESTIMATED PORTFOLIO VALUE</span><button type="button" id="dashboardPrivacyToggle" class="dashboard-icon-btn" aria-pressed="false">◉ Hide balances</button></div><div class="dashboard-big-number" id="dashboardHeadlineValue">—</div><div id="dashboardHeadlineMove" class="dashboard-movement"></div><small class="dashboard-fineprint">Market-adjusted estimate · not an official brokerage balance</small><div id="dashboardCheckpointTrend" class="dashboard-checkpoint-trend" aria-label="Saved checkpoint history"></div></div>
   <div class="dashboard-kpi-grid" id="metrics"></div>
  </div>
  <div class="card dashboard-holdings-card">
@@ -400,7 +403,7 @@ function renderDashboardFilters(){
  const host=$("dashboardBrokerPills");host.replaceChildren();
  for(const [key,name] of [["","All brokers"],...brokers]){
   const b=document.createElement("button");b.type="button";b.className="broker-filter-pill";b.textContent=name;b.setAttribute("aria-pressed",String(key===dashboardBroker));
-  b.onclick=()=>{dashboardBroker=key;dashboardHoldingsExpanded=false;renderDashboardHoldings()};host.append(b);
+  b.onclick=()=>{dashboardBroker=key;$("dashboardAccountFilter").value="";dashboardHoldingsExpanded=false;renderDashboardHoldings()};host.append(b);
  }
  const sel=$("dashboardAccountFilter"),prior=sel.value,eligible=aa.filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
  sel.replaceChildren(new Option("All accounts",""),...eligible.map(a=>new Option(label(a),a.id)));
@@ -411,6 +414,7 @@ function renderDashboardHoldings(){
  const host=$("dashboardHoldingsTable"),counter=$("dashboardHoldingsCount"),more=$("dashboardHoldingsMore");
  if(!host)return;
  renderDashboardFilters();
+ renderDashboardValue();
  const selected=$("dashboardAccountFilter").value,eligible=new Set(accounts().filter(a=>(!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker)&&(!selected||a.id===selected)).map(a=>a.id));
  host.innerHTML=renderHoldingTable(holdings().filter(h=>eligible.has(h.accountId)));
  const query=($("dashboardHoldingsSearch")?.value||"").trim().toLowerCase();
@@ -440,7 +444,7 @@ function renderHoldingTable(rows){
   const quoteTime=q?'<small class="quote-time" title="Quote observed '+esc(new Date(q.asof).toLocaleString())+'">'+esc(new Intl.DateTimeFormat("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(q.asof)))+'</small>':'<small class="quote-time" title="'+esc(h.quoteSource||"Recorded price")+'">Broker snapshot</small>';
   const brokerPrice=["snaptrade","schwab"].includes(h.source)?'Broker price '+money(h.price):'Recorded price '+money(h.price);
   const cell={
-    account:esc(label(state.accounts.find(a=>a.id===h.accountId))),
+    account:'<span class="holding-account-label">'+esc(label(state.accounts.find(a=>a.id===h.accountId)))+'</span>',
     ticker:'<div class="holding-ticker-layout"><div class="holding-ticker-name"><strong>'+esc(h.symbol)+'</strong>'+(h.kind==="money"?' <span class="pill holding-money-badge">Money fund</span>':"")+'</div><div class="holding-ticker-refresh">'+action+'</div><div class="holding-ticker-ai">'+'<button type="button" class="market-ai-row" data-ai-holding="'+esc(String(h.symbol||"").toUpperCase())+'" title="Open AI research for '+esc(h.symbol)+'" aria-label="Open AI research for '+esc(h.symbol)+'">✨ AI</button>'+'</div></div>',
     shares:num(h.quantity),
     last:money(price)+quoteTime,
@@ -457,19 +461,12 @@ function renderHoldingTable(rows){
   return '<tr data-holding-id="'+esc(h.id)+'">'+holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([key])=>td(cell[key])).join("")+'</tr>';
  }));
 }
-function render(){
- const o=$("ownerFilter");let current=filter;o.innerHTML='<option value="mine">My Portfolio</option><option value="all">All Portfolios (oversight)</option>'+state.owners.filter(x=>!x.primary).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join("");o.value=current;if(!o.value)filter="mine",o.value="mine";
- const acc=accounts(),hs=holdings(),t=totals();
- renderMonthlyPrompt();
- renderDashboardMarketStrip();
- renderDashboardCheckpointTrend();
- $("dashboard").classList.toggle("dashboard-dark",state.dashboardTheme==="dark");
- $("holdings").classList.toggle("holdings-dark",state.dashboardTheme==="dark");
- $("dashboard").classList.toggle("dashboard-private",!!state.dashboardPrivacyHidden);
- $("dashboardPrivacyToggle").textContent=state.dashboardPrivacyHidden?"◉ Show balances":"◉ Hide balances";
- $("dashboardPrivacyToggle").setAttribute("aria-pressed",String(!!state.dashboardPrivacyHidden));
- $("dashboardThemeLabel").textContent=state.dashboardTheme==="dark"?"Light mode":"Dark mode";
-  const dayRows=hs.filter(h=>h.kind!=="money"&&Number(usableMarketQuote(h)?.previousClose??h.previousClose)>0&&Number(h.quantity)>0);
+function renderDashboardValue(){
+ const acc=accounts().filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
+ const ids=new Set(acc.map(a=>a.id)),hs=state.holdings.filter(h=>ids.has(h.accountId)),t=totals(acc);
+ const broker=acc[0]?.broker||dashboardBroker;
+ $("dashboardValueScope").textContent=dashboardBroker?"ESTIMATED PORTFOLIO VALUE · "+broker.toUpperCase():"ESTIMATED PORTFOLIO VALUE";
+   const dayRows=hs.filter(h=>h.kind!=="money"&&Number(usableMarketQuote(h)?.previousClose??h.previousClose)>0&&Number(h.quantity)>0);
  const dayChange=dayRows.reduce((sum,h)=>sum+(effectivePrice(h)-Number(usableMarketQuote(h)?.previousClose??h.previousClose))*h.quantity,0);
  const dayBase=dayRows.reduce((sum,h)=>sum+Number(usableMarketQuote(h)?.previousClose??h.previousClose)*h.quantity,0);
  const dailySummary=dayRows.length?'<span class="'+(dayChange>=0?"positive":"negative")+'">'+money(dayChange)+' ('+pct(dayBase?dayChange/dayBase*100:0)+')</span>':'—';
@@ -487,6 +484,23 @@ function render(){
   ["Pending Adjustment",money(t.pending)]
  ];
  $("metrics").innerHTML=metricItems.map(([name,value])=>'<div class="dashboard-kpi"><small>'+esc(name)+'</small><div class="metric">'+(state.dashboardPrivacyHidden?"****":value)+'</div></div>').join("");
+
+ const trend=$("dashboardCheckpointTrend");
+ if(dashboardBroker)trend.innerHTML='<span class="trend-caption">Checkpoint history is available in All brokers view.</span>';
+ else renderDashboardCheckpointTrend();
+}
+function render(){
+ const o=$("ownerFilter");let current=filter;o.innerHTML='<option value="mine">My Portfolio</option><option value="all">All Portfolios (oversight)</option>'+state.owners.filter(x=>!x.primary).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join("");o.value=current;if(!o.value)filter="mine",o.value="mine";
+ const acc=accounts(),hs=holdings(),t=totals();
+ renderMonthlyPrompt();
+ renderDashboardMarketStrip();
+ renderDashboardCheckpointTrend();
+ $("dashboard").classList.toggle("dashboard-dark",state.dashboardTheme==="dark");
+ $("holdings").classList.toggle("holdings-dark",state.dashboardTheme==="dark");
+ $("dashboard").classList.toggle("dashboard-private",!!state.dashboardPrivacyHidden);
+ $("dashboardPrivacyToggle").textContent=state.dashboardPrivacyHidden?"◉ Show balances":"◉ Hide balances";
+ $("dashboardPrivacyToggle").setAttribute("aria-pressed",String(!!state.dashboardPrivacyHidden));
+ $("dashboardThemeLabel").textContent=state.dashboardTheme==="dark"?"Light mode":"Dark mode";
  $("marketOverview").innerHTML=state.market.length?state.market.slice(0,12).map(x=>'<div class="market"><small>'+esc(x.symbol)+'</small><strong>'+num(x.value)+' '+esc(x.units)+'</strong><small class="'+(x.change>=0?"positive":"negative")+'">'+(x.change>=0?"+":"")+pct(x.change)+'</small><small>Manual · '+esc(x.updated.slice(0,10))+'</small></div>').join(""):"";
  $("accountBreakdown").innerHTML=table(["Account","Last Reported","Estimated"],acc.map(a=>'<tr>'+td(esc(label(a)))+td(money(totals([a]).total),"num")+td(money(marketEstimate([a]).estimated),"num")+'</tr>'));
  const other=state.owners.filter(x=>!x.primary);$("managedSummary").innerHTML=other.map(x=>{let ta=totals(state.accounts.filter(a=>a.ownerId===x.id));return '<div class="row" style="border-bottom:1px solid #edf1f6;padding:9px"><span>'+esc(x.name)+'</span><strong>'+money(ta.total)+'</strong></div>'}).join("")||'<div class="empty">No managed owner groups.</div>';
