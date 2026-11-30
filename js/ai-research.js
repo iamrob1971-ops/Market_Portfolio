@@ -39,7 +39,7 @@ css.textContent=[
 ].join("\n");document.head.append(css);
 const launch=document.createElement("button");launch.type="button";launch.id="marketAiOpen";launch.className="btn secondary";launch.textContent="✨ AI Research";launch.setAttribute("aria-controls","marketAiRail");launch.setAttribute("aria-expanded","false");document.querySelector("header .row")?.append(launch);
 const rail=document.createElement("aside");rail.id="marketAiRail";rail.hidden=true;rail.setAttribute("aria-label","AI research sidebar");
-rail.innerHTML='<div class="ai-head"><strong id="aiTitle">AI Research</strong><div><button class="btn secondary" type="button" id="aiExpand">Expand</button> <button class="btn secondary" type="button" id="aiClose">Collapse</button></div></div><div class="ai-body"><p class="ai-note" id="aiProviderNote">Local research workspace · Gemini available by explicit request</p><details id="aiSettings"><summary>AI Settings ⚙</summary><div class="ai-tier-switch"><strong>Active Key Tier:</strong><label><input type="radio" name="marketAiTierRadio" value="free" checked> 🟢 Free Tier</label><label><input type="radio" name="marketAiTierRadio" value="paid"> 💎 Paid Tier</label></div><input type="hidden" id="aiTier" value="free"><div class="ai-profile"><strong style="color:#168047">🟢 Free Tier Profile</strong><label>Free API Key (Google AI Studio)<input id="aiFreeKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your free Gemini key"></label><label>Primary Free Model<select id="aiModel"></select></label><label>Fallback Free Model<select id="aiFallback"></select></label><label><input id="aiAllowFallback" type="checkbox" style="width:auto"> Auto-switch to Free fallback when busy</label><button class="btn secondary" id="aiVerifyFree" type="button">Verify Free Key &amp; List Models</button><p class="ai-note" id="aiFreeStatus">Not verified</p></div><div class="ai-profile"><strong style="color:#1e40af">💎 Paid Tier Profile (Pay-As-You-Go)</strong><label>Paid API Key (Google AI Studio Billing Enabled)<input id="aiPaidKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your paid Gemini key"></label><label>Paid Model<select id="aiPaidModel"></select></label><button class="btn secondary" id="aiVerifyPaid" type="button">Verify Paid Key &amp; List Models</button><p class="ai-note" id="aiPaidStatus">Not verified</p></div><label><input id="aiRememberKeys" type="checkbox" style="width:auto"> Remember keys on this device</label><div class="ai-actions"><button id="aiSaveSettings" type="button">Save settings</button><button id="aiForgetKeys" type="button">Forget keys</button></div><p class="ai-note" id="aiKeyStatus" role="status"></p><p class="ai-note">Keys are stored only in this browser. No automatic switch to Paid. Typed questions and previous conversation turns are sent to Gemini; holdings and balances are not attached. Browser storage is not a secure vault.</p></details><label for="aiScope">Scope</label><select id="aiScope"><option value="security">Security</option><option value="portfolio">Portfolio</option><option value="market">Market</option></select><div id="aiTickerBox"><label for="aiTicker">Ticker</label><input id="aiTicker" maxlength="24" placeholder="NVDA"><button class="btn secondary" type="button" id="aiGoTicker">Open ticker</button></div><div class="ai-actions"><button id="aiNew" type="button">New session</button><button id="aiFork" type="button">Fork</button><button id="aiRename" type="button">Rename</button><button id="aiDelete" type="button">Delete</button></div><strong>Sessions</strong><div id="aiHistory" class="ai-history"></div><button id="aiShowAll" type="button" class="btn secondary">Show all</button><h3 id="aiSessionTitle"></h3><div id="aiMessages" aria-live="polite"></div><div class="ai-actions" id="aiPrompts"></div><label for="aiSavedPrompt">Saved prompt library</label><select id="aiSavedPrompt"><option value="">Choose a saved prompt</option></select><p class="ai-note" id="aiContextLabel"></p><label><input id="aiFreshContext" type="checkbox" style="width:auto"> Send without previous conversation history (one request)</label><label for="aiQuestion">Editable research question</label><textarea id="aiQuestion" placeholder="Write your research question"></textarea><p class="ai-note">Send requests transmit typed thread messages to Google Gemini. No local portfolio, account, holdings or cost-basis records are attached. Save question locally does not contact Gemini.</p><button id="aiSave" type="button" class="btn secondary">Save question locally</button> <button id="aiSend" type="button" class="btn">Send to Gemini</button><details style="margin-top:12px"><summary>Add a research note or source</summary><label for="aiNote">Research note (manual)</label><textarea id="aiNote" maxlength="20000" placeholder="Record findings or a source-based answer"></textarea><label for="aiSource">Source URL or reference (optional)</label><input id="aiSource" maxlength="500" placeholder="Source reference"><label for="aiSourceDate">Source observation date (optional)</label><input id="aiSourceDate" type="date"><button id="aiSaveNote" class="btn secondary" type="button">Save research note</button></details><p id="aiStatus" role="status" class="ai-note"></p></div>';
+rail.innerHTML='<div class="ai-head"><strong id="aiTitle">AI Research</strong><div><button class="btn secondary" type="button" id="aiExpand">Expand</button> <button class="btn secondary" type="button" id="aiClose">Collapse</button></div></div><div class="ai-body"><p class="ai-note" id="aiProviderNote">Groq · Azure research</p><details id="aiSettings"><summary>AI Settings ⚙</summary><label>Connection profile<select id="aiProfile"><option value="groq">Groq · Azure (default)</option><option value="gemini">Gemini Paid · Azure</option><option value="experimental">Experimental · temporary browser key</option></select></label><label><input id="aiWeb" type="checkbox" style="width:auto" checked> Enable web research</label><div id="aiExperimental" hidden><label>Provider<select id="aiLocalProvider"><option value="groq">Groq</option><option value="gemini">Gemini</option></select></label><label>Model<input id="aiLocalModel" value="openai/gpt-oss-120b"></label><label>Temporary API key<input id="aiLocalKey" type="password" autocomplete="off"></label><button id="aiClearLocal" type="button" class="btn secondary">Clear temporary key</button><p class="ai-note">Key stays in memory until reload; sent directly to the chosen provider. Browser keys are less secure than Azure.</p></div><button id="aiCheckGateway" type="button" class="btn secondary">Check Azure AI configuration</button><p id="aiKeyStatus" class="ai-note" role="status"></p><p class="ai-note">No automatic paid fallback. Only typed research messages are transmitted; no portfolio records are attached.</p></details><label for="aiScope">Scope</label><select id="aiScope"><option value="security">Security</option><option value="portfolio">Portfolio</option><option value="market">Market</option></select><div id="aiTickerBox"><label for="aiTicker">Ticker</label><input id="aiTicker" maxlength="24" placeholder="NVDA"><button class="btn secondary" type="button" id="aiGoTicker">Open ticker</button></div><div class="ai-actions"><button id="aiNew" type="button">New session</button><button id="aiFork" type="button">Fork</button><button id="aiRename" type="button">Rename</button><button id="aiDelete" type="button">Delete</button></div><strong>Sessions</strong><div id="aiHistory" class="ai-history"></div><button id="aiShowAll" type="button" class="btn secondary">Show all</button><h3 id="aiSessionTitle"></h3><div id="aiMessages" aria-live="polite"></div><div class="ai-actions" id="aiPrompts"></div><label for="aiSavedPrompt">Saved prompt library</label><select id="aiSavedPrompt"><option value="">Choose a saved prompt</option></select><p class="ai-note" id="aiContextLabel"></p><label><input id="aiFreshContext" type="checkbox" style="width:auto"> Send without previous conversation history (one request)</label><label for="aiQuestion">Editable research question</label><textarea id="aiQuestion" placeholder="Write your research question"></textarea><p class="ai-note">Send transmits typed thread messages to the selected AI provider, which may use web search. No portfolio records are automatically attached. Avoid typing confidential information.</p><button id="aiSave" type="button" class="btn secondary">Save question locally</button> <button id="aiSend" type="button" class="btn">Send to Gemini</button><details style="margin-top:12px"><summary>Add a research note or source</summary><label for="aiNote">Research note (manual)</label><textarea id="aiNote" maxlength="20000" placeholder="Record findings or a source-based answer"></textarea><label for="aiSource">Source URL or reference (optional)</label><input id="aiSource" maxlength="500" placeholder="Source reference"><label for="aiSourceDate">Source observation date (optional)</label><input id="aiSourceDate" type="date"><button id="aiSaveNote" class="btn secondary" type="button">Save research note</button></details><p id="aiStatus" role="status" class="ai-note"></p></div>';
 document.body.append(rail);
 let current=null,opened=false,all=false;
 const drafts=new Map();let draftThreadId=null,pendingTopic=false;
@@ -48,7 +48,7 @@ function activeReady(){return !!current&&topics().includes(current)&&!pendingTop
 function requireActive(){if(activeReady())return true;$("aiStatus").textContent="Open the selected ticker or scope before saving or sending a question.";return false;}
 const topics=()=>{if(!Array.isArray(state.aiThreads))state.aiThreads=[];return state.aiThreads};
 const normalize=x=>String(x||"").trim().toUpperCase().replace(/[^A-Z0-9.^-]/g,"").slice(0,24);
-function create(scope,key,title,forkedFrom){const t={threadId:uuid(),topicType:scope,topicKey:key,title:title||key+" — General",ownerScope:"mine",createdAt:stamp(),updatedAt:stamp(),modelPreference:null,tierPreference:"free",lastUsedModel:null,archived:false,revision:1,syncState:"local",messages:[]};if(forkedFrom)t.forkedFrom=forkedFrom;topics().push(t);return t}
+function create(scope,key,title,forkedFrom){const t={threadId:uuid(),topicType:scope,topicKey:key,title:title||key+" — General",ownerScope:"mine",createdAt:stamp(),updatedAt:stamp(),modelPreference:null,tierPreference:"local",lastUsedModel:null,archived:false,revision:1,syncState:"local",messages:[]};if(forkedFrom)t.forkedFrom=forkedFrom;topics().push(t);return t}
 const defaultThread=(scope,key)=>topics().find(x=>x.topicType===scope&&x.topicKey===key&&!x.forkedFrom&&!x.archived);
 function draw(){
  if(!opened)return;
@@ -56,13 +56,13 @@ function draw(){
  const scope=current?.topicType||"portfolio",key=current?.topicKey||"MY_PORTFOLIO";
  if(!pendingTopic){$("aiScope").value=scope;$("aiTickerBox").hidden=scope!=="security";$("aiTicker").value=scope==="security"?key:"";}
  $("aiContextLabel").textContent=current?"Active conversation: "+key+" · "+current.title+" · "+(current.messages||[]).filter(m=>m.status==="complete"&&["user","assistant"].includes(m.role)).length+" completed messages":"No active conversation";
- $("aiSend").textContent="Send to Gemini"+(current?" · "+key:"");
+ $("aiSend").textContent="Send to "+providerLabel()+(current?" · "+key:"");
  $("aiTitle").textContent=(scope==="security"?key:scope==="portfolio"?"Portfolio":"Market")+" · AI Research";
  $("aiSessionTitle").textContent=current?.title||"No session";
  const sorted=topics().slice().sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)));
  $("aiHistory").innerHTML=(all?sorted:sorted.slice(0,20)).map(t=>'<div class="ai-thread"><button type="button" data-thread="'+clean(t.threadId)+'" '+(current?.threadId===t.threadId?'aria-current="true"':'')+'>'+clean(t.title)+'</button><small>'+clean(t.topicType)+' · '+clean(t.updatedAt?.slice(0,16)||"")+' · '+(t.messages||[]).length+' entries</small></div>').join("")||'<p class="ai-note">No sessions</p>';
  $("aiShowAll").textContent=all?"Show recent 20":"Show all ("+sorted.length+")";
- $("aiMessages").innerHTML=(current?.messages||[]).map(m=>'<div class="ai-message"><small>'+clean(m.role==="note"?"Manual research note":m.role==="assistant"?"Gemini · "+(m.model||"model unknown")+" · "+(m.tier||"free"):m.status==="complete"?"Question sent":m.status==="error"?"Send failed":"Saved question, not sent")+' · '+clean(m.createdAt)+'</small><div>'+clean(m.content)+'</div>'+(m.source?'<small>Source: '+clean(m.source)+'</small>':"")+(m.sourceDate?'<small>Source date: '+clean(m.sourceDate)+'</small>':"")+'</div>').join("")||'<p class="ai-note">No entries saved yet.</p>';
+ $("aiMessages").innerHTML=(current?.messages||[]).map(m=>'<div class="ai-message"><small>'+clean(m.role==="note"?"Manual research note":m.role==="assistant"?(m.provider||(String(m.model||"").startsWith("gemini")?"Gemini":"AI"))+" · "+(m.model||"model unknown")+" · "+(m.tier||"free"):m.status==="complete"?"Question sent":m.status==="error"?"Send failed":"Saved question, not sent")+' · '+clean(m.createdAt)+'</small><div>'+clean(m.content)+'</div>'+(m.source?'<small>Source: '+clean(m.source)+'</small>':"")+(m.sourceDate?'<small>Source date: '+clean(m.sourceDate)+'</small>':"")+'</div>').join("")||'<p class="ai-note">No entries saved yet.</p>';
  $("aiPrompts").innerHTML=(scope==="security"?Object.keys(prompts):[]).map(k=>'<button type="button" data-template="'+clean(k)+'">'+clean(k)+'</button>').join("");
  $("aiSavedPrompt").replaceChildren(new Option("Choose a saved prompt",""));for(const p of (state.aiPrompts||[]).filter(p=>p.topicType===scope))$("aiSavedPrompt").add(new Option(p.title,p.promptId));
 }
@@ -95,49 +95,32 @@ $("aiSaveNote").onclick=async()=>{if(!requireActive())return;const t=current,con
 window.addEventListener("market-portfolio-restored",()=>{current=null;drafts.clear();draftThreadId=null;pendingTopic=false;$("aiQuestion").value="";$("aiNote").value="";$("aiSource").value="";$("aiSourceDate").value="";draw()});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-ai-holding]");if(!b)return;e.preventDefault();openTopic("security",b.dataset.aiHolding)});
 
-/* Gemini browser-key profiles are intentionally independent of portfolio state/backup. */
-const prefsKey="market_ai_preferences_v1";
-const keySession="market_ai_gemini_keys_session_v1",keyRemember="market_ai_gemini_keys_device_v1";
-const modelCatalog={free:[],paid:[]};
-const modelsFallback=["gemini-2.5-flash","gemini-2.5-flash-lite"];
+const origin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
 let sending=false;
-function readKeyStore(storage){try{return JSON.parse(storage.getItem(storage===localStorage?keyRemember:keySession)||"{}")}catch{return {}}}
-function loadKeys(){const k={...readKeyStore(localStorage),...readKeyStore(sessionStorage)};$("aiFreeKey").value=k.free||"";$("aiPaidKey").value=k.paid||"";$("aiRememberKeys").checked=!!localStorage.getItem(keyRemember)}
-function saveKeys(){const values={free:$("aiFreeKey").value.trim(),paid:$("aiPaidKey").value.trim()};if($("aiRememberKeys").checked){localStorage.setItem(keyRemember,JSON.stringify(values));sessionStorage.removeItem(keySession)}else{sessionStorage.setItem(keySession,JSON.stringify(values));localStorage.removeItem(keyRemember)}}
-function forgetKeys(){localStorage.removeItem(keyRemember);sessionStorage.removeItem(keySession);$("aiFreeKey").value="";$("aiPaidKey").value="";modelCatalog.free=[];modelCatalog.paid=[];$("aiFreeStatus").textContent="Not verified";$("aiPaidStatus").textContent="Not verified";populateModels();$("aiKeyStatus").textContent="Keys removed from browser storage."}
-function getKey(tier){return (tier==="paid"?$("aiPaidKey"):$("aiFreeKey")).value.trim()}
-const modelName=x=>String(x||"").replace(/^models\//,"");
-function populateModels(){
- for(const [id,tier,empty] of [["aiModel","free",false],["aiFallback","free",true],["aiPaidModel","paid",false]]){
-  const el=$(id),options=modelCatalog[tier].length?modelCatalog[tier]:modelsFallback,prior=el.options.length?el.value:el.dataset.preference||(empty?"":modelsFallback[0]);
-  el.replaceChildren();if(empty)el.add(new Option("No fallback",""));
-  for(const model of options)el.add(new Option(model,model));
-  if(prior&&!options.includes(prior)&&!modelCatalog[tier].length)el.add(new Option(prior+" (not verified)",prior));
-  el.value=prior&&Array.from(el.options).some(o=>o.value===prior)?prior:empty?"":options[0]||"";
+function providerLabel(){const p=$("aiProfile").value;return p==="groq"?"Groq":p==="gemini"?"Gemini Paid":"Experimental "+$("aiLocalProvider").value}
+function updateProfile(){const p=$("aiProfile").value;$("aiExperimental").hidden=p!=="experimental";$("aiProviderNote").textContent=providerLabel()+" · "+($("aiWeb").checked?"web search requested":"web search off");draw()}
+$("aiProfile").onchange=updateProfile;$("aiWeb").onchange=updateProfile;
+$("aiLocalProvider").onchange=()=>{$("aiLocalKey").value="";$("aiLocalModel").value=$("aiLocalProvider").value==="groq"?"openai/gpt-oss-120b":"gemini-3.8-flash";updateProfile()};
+$("aiClearLocal").onclick=()=>{$("aiLocalKey").value="";$("aiKeyStatus").textContent="Temporary key cleared."};
+// Retire legacy persisted browser keys; no credential migration into portfolio storage.
+try{localStorage.removeItem("market_ai_gemini_keys_device_v1");sessionStorage.removeItem("market_ai_gemini_keys_session_v1")}catch{}
+$("aiCheckGateway").onclick=async()=>{try{const r=await fetch(origin+"/api/research/status",{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("Azure HTTP "+r.status);const d=await r.json();$("aiKeyStatus").textContent=["groq","gemini"].map(p=>p+": "+(d[p]?.configured?d[p].model:"not configured")).join(" · ")}catch(e){$("aiKeyStatus").textContent=e.message+" — sign in to Azure or deploy gateway update."}};
+async function generateResearch(profile,provider,key,model,history,context,web){
+ const messages=history.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text).join("\n")}));
+ if(profile!=="experimental"){
+  const r=await fetch(origin+"/api/research/ask",{method:"POST",credentials:"include",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,messages,context,web}),signal:AbortSignal.timeout(120000)});
+  const d=await r.json();if(!r.ok)throw Error(d.error||"Azure HTTP "+r.status);return d;
  }
+ if(!/^[a-zA-Z0-9._/-]{1,100}$/.test(model))throw Error("Invalid model ID.");
+ const groq=provider==="groq",url=groq?"https://api.groq.com/openai/v1/chat/completions":"https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent";
+ const body=groq?{model,messages:[{role:"system",content:context},...messages],max_completion_tokens:6000,tools:web?[{type:"browser_search"}]:[]}:{systemInstruction:{parts:[{text:context}]},contents:history,...(web?{tools:[{google_search:{}}]}:{})};
+ const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",...(groq?{Authorization:"Bearer "+key}:{"x-goog-api-key":key})},body:JSON.stringify(body),signal:AbortSignal.timeout(120000)});
+ if(!r.ok)throw Error("Provider HTTP "+r.status+" — check key, model and search eligibility.");
+ const d=await r.json(),m=d.choices?.[0]?.message,c=d.candidates?.[0],answer=groq?m?.content:c?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||"").join("\n");
+ if(!answer?.trim())throw Error("No answer returned.");
+ const sources=groq?(m?.annotations||[]).map(x=>({title:x.url_citation?.title||x.title,url:x.url_citation?.url||x.url})):(c?.groundingMetadata?.groundingChunks||[]).map(x=>({title:x.web?.title,url:x.web?.uri}));
+ return {answer,model:d.model||d.modelVersion||model,sources,usage:d.usage||d.usageMetadata||{}};
 }
-function savePreferences(){
- localStorage.setItem(prefsKey,JSON.stringify({connection:"browser",tier:$("aiTier").value,model:$("aiModel").value,fallback:$("aiFallback").value,paidModel:$("aiPaidModel").value,allowFallback:$("aiAllowFallback").checked}));
-}
-function setTier(tier){$("aiTier").value=tier==="paid"?"paid":"free";for(const radio of rail.querySelectorAll("[name=marketAiTierRadio]"))radio.checked=radio.value===$("aiTier").value; $("aiProviderNote").textContent="Gemini Research · "+($("aiTier").value==="paid"?"Paid":"Free")+" tier selected";}
-function apiError(response,data){const err=new Error(data?.error?.message||"Gemini request failed ("+response.status+")");err.status=response.status;return err}
-async function verifyKey(tier){
- const status=$(tier==="paid"?"aiPaidStatus":"aiFreeStatus");const key=getKey(tier);if(!key){status.textContent="Enter a "+tier+" API key.";return}
- const button=$(tier==="paid"?"aiVerifyPaid":"aiVerifyFree");button.disabled=true;status.textContent="Verifying "+tier+" key...";
- try{
-  const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",{headers:{"x-goog-api-key":key}});
-  const data=await response.json();if(!response.ok)throw apiError(response,data);
-  const models=[...new Set((data.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")&&/^models\/gemini-/.test(m.name)&&!/image|audio|tts|robotics|embedding/i.test(m.name)).map(m=>modelName(m.name)))];
-  if(!models.length)throw Error("No text generation models returned by this key.");
-  modelCatalog[tier]=models;saveKeys();populateModels();savePreferences();
-  status.textContent=tier+" key verified · "+models.length+" available models. Model availability and billing depend on Google account settings.";
- }catch(e){status.textContent="Verification failed: "+e.message}finally{button.disabled=false}
-}
-const requestCandidates=()=>{
- const paid=$("aiTier").value==="paid",primary=$(paid?"aiPaidModel":"aiModel").value.trim(),fallback=paid?"":$("aiFallback").value.trim();
- if(!primary)throw Error("Choose a primary model.");
- return [primary,...($("aiAllowFallback").checked&&fallback&&fallback!==primary?[fallback]:[])];
-};
 function buildHistory(messages){
  const pairs=[];let user=null;
  for(const m of messages){if(m.includedPosition||m.contextScope==="private_position"||m.contextScope==="local_only"||m.status!=="complete")continue;
@@ -145,57 +128,29 @@ function buildHistory(messages){
  }
  return pairs.slice(-14).flat();
 }
-async function generate(model,key,history,context){
- const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
-  method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},
-  body:JSON.stringify({systemInstruction:{parts:[{text:context}]},contents:history,generationConfig:{temperature:0.5}})
- });
- const data=await response.json();if(!response.ok)throw apiError(response,data);
- const parts=data.candidates?.[0]?.content?.parts||[];
- const answer=parts.filter(p=>typeof p.text==="string").map(p=>p.text).join("\n").trim();
- if(!answer)throw Error("No text returned by Gemini"+(data.promptFeedback?.blockReason?" ("+data.promptFeedback.blockReason+")":"")+".");
- return {answer,usage:data.usageMetadata||{}};
-}
 $("aiSend").onclick=async()=>{
  if(sending||!requireActive())return;
- const t=current,question=$("aiQuestion").value.trim(),tier=$("aiTier").value;
+ const t=current,question=$("aiQuestion").value.trim(),profile=$("aiProfile").value,provider=profile==="experimental"?$("aiLocalProvider").value:profile,tier=profile==="gemini"?"paid":"local",web=$("aiWeb").checked;
  if(!t||!topics().includes(t)||!question){$("aiStatus").textContent="Open a session and enter a question.";return}
  if(question.length>12000){$("aiStatus").textContent="Keep questions under 12,000 characters.";return}
- const key=getKey(tier);if(!key){$("aiSettings").open=true;$("aiStatus").textContent="Enter a "+tier+" Gemini key in AI Settings.";return}
- let models;try{models=requestCandidates();saveKeys()}catch(e){$("aiStatus").textContent=e.message;return}
+ const key=profile==="experimental"?$("aiLocalKey").value.trim():"",model=$("aiLocalModel").value.trim();if(profile==="experimental"&&(!key||!model)){ $("aiSettings").open=true;$("aiStatus").textContent="Enter a temporary key and model.";return}
  const userMessage={messageId:uuid(),role:"user",content:question,createdAt:stamp(),contextScope:"public_market_only",includedPosition:false,status:"saved_not_sent"};
  const fresh=$("aiFreshContext").checked;
- const context="You are a financial research assistant. Active conversation scope: "+t.topicType+". Primary subject: "+t.topicKey+". Treat this as the subject of ambiguous follow-up questions. If the user explicitly asks about another security or a comparison, answer that request and label every security clearly. Do not substitute one ticker for another. You have no live quote feed or web search in this request. Do not present unverified prices, dividend yields, news or dates as current facts; state limitations and ask for verified data if needed. Separate facts, estimates and assumptions. No private holdings data is attached.";
+ const context="You are a financial research assistant. Active conversation scope: "+t.topicType+". Primary subject: "+t.topicKey+". Treat this as the subject of ambiguous follow-up questions. If the user explicitly asks about another security or a comparison, answer that request and label every security clearly. Do not substitute one ticker for another. You have no attached live quote feed. "+(web?"Use web search to verify current information and cite source URLs.":"Web search was not requested; do not claim live verification.")+"  Do not present unverified prices, dividend yields, news or dates as current facts; state limitations and ask for verified data if needed. Separate facts, estimates and assumptions. No private holdings data is attached.";
  const history=fresh?[]:buildHistory(t.messages||[]);
  history.push({role:"user",parts:[{text:question}]});
- sending=true;$("aiSend").disabled=true;$("aiStatus").textContent="Sending "+t.topicKey+" · "+tier+" · "+history.length+" message(s)...";
+ sending=true;$("aiSend").disabled=true;$("aiStatus").textContent="Sending "+t.topicKey+" · "+provider+" · "+history.length+" message(s)...";
  try{
-  let result,usedModel;
-  for(let i=0;i<models.length;i++){
-   try{result=await generate(models[i],key,history,context);usedModel=models[i];break}
-   catch(e){if(i===models.length-1||![429,500,502,503,504].includes(e.status))throw e;if(current===t)$("aiStatus").textContent="Primary unavailable; trying same-tier fallback..."}
-  }
+  const result=await generateResearch(profile,provider,key,model,history,context,web),usedModel=result.model;
+  const source=(result.sources||[]).filter(s=>typeof s.url==="string"&&/^https?:\/\//i.test(s.url)).map(s=>(s.title||"Source")+" — "+s.url).join("\n");
   if(!topics().includes(t))throw Error("Original session no longer exists; response was not saved.");
-  userMessage.status="complete";userMessage.tier=tier;userMessage.model=usedModel;
-  t.messages.push(userMessage,{messageId:uuid(),role:"assistant",content:result.answer,createdAt:stamp(),contextScope:"public_market_only",includedPosition:false,status:"complete",model:usedModel,tier,usage:result.usage});
+  userMessage.status="complete";userMessage.tier=tier;userMessage.model=usedModel;userMessage.provider=provider;
+  t.messages.push(userMessage,{messageId:uuid(),role:"assistant",content:result.answer,createdAt:stamp(),contextScope:"public_market_only",includedPosition:false,status:"complete",model:usedModel,tier,provider,source,usage:result.usage});
   t.lastUsedModel=usedModel;t.tierPreference=tier;t.updatedAt=stamp();t.revision++;
-  await persist();if(drafts.get(t.threadId)?.trim()===question)drafts.delete(t.threadId);if(current===t){if($("aiQuestion").value.trim()===question)$("aiQuestion").value="";if(fresh)$("aiFreshContext").checked=false;$("aiStatus").textContent=t.topicKey+" response saved locally · "+usedModel+" · "+tier+" tier."}
- }catch(e){if(current===t)$("aiStatus").textContent="Gemini error: "+e.message+" — question remains in editor for retry.";else if(!drafts.has(t.threadId))drafts.set(t.threadId,question)}
+  await persist();if(drafts.get(t.threadId)?.trim()===question)drafts.delete(t.threadId);if(current===t){if($("aiQuestion").value.trim()===question)$("aiQuestion").value="";if(fresh)$("aiFreshContext").checked=false;$("aiStatus").textContent=t.topicKey+" response saved locally · "+usedModel+" · "+provider+"."}
+ }catch(e){if(current===t)$("aiStatus").textContent="Research error: "+e.message+" — question remains in editor for retry.";else if(!drafts.has(t.threadId))drafts.set(t.threadId,question)}
  finally{sending=false;$("aiSend").disabled=false}
 };
-$("aiVerifyFree").onclick=()=>verifyKey("free");
-$("aiVerifyPaid").onclick=()=>verifyKey("paid");
-$("aiForgetKeys").onclick=forgetKeys;
-for(const radio of rail.querySelectorAll("[name=marketAiTierRadio]"))radio.onchange=()=>{setTier(radio.value);savePreferences()};
-$("aiFreeKey").onchange=()=>{modelCatalog.free=[];$("aiFreeStatus").textContent="Not verified";saveKeys();populateModels()};
-$("aiPaidKey").onchange=()=>{modelCatalog.paid=[];$("aiPaidStatus").textContent="Not verified";saveKeys();populateModels()};
-$("aiRememberKeys").onchange=saveKeys;
-loadKeys();
-
-try{const p=JSON.parse(localStorage.getItem(prefsKey)||"{}");setTier(p.tier);$("aiModel").dataset.preference=String(p.tier==="paid"&&!p.paidModel?"":p.model||"");$("aiFallback").dataset.preference=String(p.fallback||"");$("aiPaidModel").dataset.preference=String(p.paidModel||(p.tier==="paid"?p.model:"")||"");$("aiAllowFallback").checked=!!p.allowFallback}catch(e){setTier("free")}
-populateModels();
-for(const id of ["aiModel","aiFallback","aiPaidModel","aiAllowFallback"])$(id).onchange=savePreferences;
-$("aiSaveSettings").onclick=()=>{try{savePreferences();saveKeys();$("aiKeyStatus").textContent="AI settings saved."}catch(e){$("aiKeyStatus").textContent="Settings could not be saved."}};
 $("aiSavedPrompt").onchange=()=>{const p=(state.aiPrompts||[]).find(p=>p.promptId===$("aiSavedPrompt").value);if(p&&current)$("aiQuestion").value=String(p.text||"").replaceAll("{{TICKER}}",current.topicKey)};
 window.addEventListener("market-portfolio-sync-complete",draw);
 window.addEventListener("market-portfolio-prompts-changed",draw);
