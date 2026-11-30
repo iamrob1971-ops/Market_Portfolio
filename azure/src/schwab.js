@@ -89,8 +89,25 @@ route("schwabAccounts","GET","accounts",async()=>{
  const accounts=data.map((entry,i)=>{const a=entry.securitiesAccount||{},b=a.currentBalances||{};return {label:"Schwab "+(a.type||"Account")+" •"+String(a.accountNumber||"").slice(-4),type:a.type||null,liquidationValue:b.liquidationValue??null,cashBalance:b.cashBalance??null,availableFunds:b.availableFunds??null,positions:(a.positions||[]).map(p=>({symbol:p.instrument?.symbol||null,assetType:p.instrument?.assetType||null,longQuantity:p.longQuantity??null,shortQuantity:p.shortQuantity??null,marketValue:p.marketValue??null,averagePrice:p.averagePrice??null}))}});
  return json(200,{source:"Charles Schwab",retrievedAt:new Date().toISOString(),accounts});
 });
-const page=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Schwab Connection</title><style>body{font:16px system-ui;max-width:1000px;margin:35px auto;padding:16px}button{padding:10px;margin:5px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef3f8;padding:15px}</style><h1>Charles Schwab · Secure preview</h1><p>Microsoft-authenticated read-only test. No portfolio records are modified. Tokens remain on Azure.</p><button id="status">Check connection</button><button id="connect">Connect / Reauthorize Schwab</button><button id="accounts">Retrieve accounts and positions</button><pre id="out" role="status"></pre><script>
+// Diagnostic only: never writes portfolio records or exposes OAuth credentials.
+route("schwabQuotes","GET","quotes",async req=>{
+ const input=req.query.get("symbols")||"AAPL,SPY,VAW,SCHD";
+ const symbols=[...new Set(input.split(",").map(x=>x.trim().toUpperCase()))];
+ if(!symbols.length||symbols.length>20||symbols.some(x=>! /^(?:[A-Z$][A-Z0-9.$/-]{0,15})$/.test(x)))throw error(400,"Provide 1–20 valid comma-separated symbols.");
+ const query=new URLSearchParams({symbols:symbols.join(","),fields:"quote,reference,regular",indicative:"false"});
+ const data=await provider("/marketdata/v1/quotes?"+query.toString());
+ if(!data||typeof data!=="object"||Array.isArray(data))throw error(502,"Unexpected Schwab quote response.");
+ const quotes=symbols.map(symbol=>{
+  const v=data[symbol];if(!v||!v.quote)return {symbol,available:false};
+  const q=v.quote,r=v.regular||{},ref=v.reference||{};
+  const n=x=>typeof x==="number"&&Number.isFinite(x)?x:null;
+  const time=x=>Number.isFinite(x)&&x>0&&x<8640000000000000?new Date(x).toISOString():null;
+  return {symbol,available:true,description:ref.description||null,assetType:v.assetMainType||null,exchange:ref.exchangeName||ref.exchange||null,realtime:typeof v.realtime==="boolean"?v.realtime:null,lastPrice:n(q.lastPrice),previousClose:n(q.closePrice),bid:n(q.bidPrice),ask:n(q.askPrice),netChange:n(q.netChange),netPercentChange:n(q.netPercentChange),tradeTime:time(q.tradeTime),quoteTime:time(q.quoteTime),regularMarketLastPrice:n(r.regularMarketLastPrice),regularMarketTradeTime:time(r.regularMarketTradeTime),totalVolume:n(q.totalVolume)};
+ });
+ return json(200,{source:"Charles Schwab Market Data",retrievedAt:new Date().toISOString(),quotes});
+});
+const page=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Schwab Connection</title><style>body{font:16px system-ui;max-width:1000px;margin:35px auto;padding:16px}button{padding:10px;margin:5px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef3f8;padding:15px}</style><h1>Charles Schwab · Secure preview</h1><p>Microsoft-authenticated read-only test. No portfolio records are modified. Tokens remain on Azure.</p><button id="status">Check connection</button><button id="connect">Connect / Reauthorize Schwab</button><button id="accounts">Retrieve accounts and positions</button><button id="quotes">Test market data (AAPL, SPY, VAW, SCHD)</button><pre id="out" role="status"></pre><script>
 const out=document.getElementById("out");async function run(path,method="GET"){out.textContent="Requesting...";try{const r=await fetch("/api/schwab/"+path,{method,cache:"no-store",credentials:"same-origin"});const d=await r.json();if(!r.ok)throw Error(d.error||"HTTP "+r.status);if(path==="connect"){const u=new URL(d.authorizationUrl);if(u.origin!=="https://api.schwabapi.com")throw Error("Invalid authorization destination");location.assign(u.href);return}out.textContent=JSON.stringify(d,null,2)}catch(e){out.textContent=e.message}}
-document.getElementById("status").onclick=()=>run("status");document.getElementById("connect").onclick=()=>run("connect","POST");document.getElementById("accounts").onclick=()=>run("accounts");run("status");
+document.getElementById("status").onclick=()=>run("status");document.getElementById("connect").onclick=()=>run("connect","POST");document.getElementById("accounts").onclick=()=>run("accounts");document.getElementById("quotes").onclick=()=>run("quotes?symbols=AAPL,SPY,VAW,SCHD");run("status");
 </script></html>`;
 route("schwabViewer","GET","view",async()=>({status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},body:page}));
