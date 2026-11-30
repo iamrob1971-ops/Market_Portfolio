@@ -37,7 +37,7 @@ function headerPanel(){
 }
 const nav=document.querySelector("nav"),main=document.querySelector("main");
 function page(id,title,html){let b=document.createElement("button");b.dataset.tab=id;b.textContent=title;nav.append(b);let section=document.createElement("section");section.id=id;section.className="tab";section.innerHTML=html;main.append(section);b.addEventListener("click",()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("show",x.id===id));document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("active",x===b))})}
-page("live-prices","Price Refresh",'<div class="card"><h2>Price Refresh · Free API Test</h2><p>Fetch prices for saved US-listed ticker symbols through Finnhub. Valid quotes automatically update Holdings market estimates; broker snapshots stay unchanged. Review/apply is optional for manually managed holdings. Quotes are not guaranteed real-time or complete.</p><div class="note">Enter a free, market-data-only API token for testing. It is not saved to your portfolio or GitHub. The browser-only test sends it as a Finnhub URL parameter, so the token may appear in browser/network logs. The browser token is not secret from extensions or network diagnostics. Prefer a protected Azure Function.</div><div class="formgrid"><label>Finnhub API token (session only)<input type="password" id="fh-key" autocomplete="off" placeholder="Paste your free API key"></label><label>Refresh mode<select id="fh-max"><option value="all" selected>All eligible tickers (recommended)</option><option value="10">First 10 (test)</option></select></label></div><div class="actions"><button class="btn" id="fh-refresh">Refresh All — Preview Quotes</button><button class="btn secondary" id="fh-stop" disabled>Stop refresh</button><button class="btn secondary" id="fh-clear">Clear API key</button><button class="btn secondary" id="fh-copy">Copy tickers</button></div><p id="fh-status" role="status" class="muted">Not connected.</p><small>All selected-owner eligible symbols are requested once, at most 40 starts per minute (1.5 seconds apart). Rate-limit responses cause a cooldown. Existing prices are never overwritten unless you approve the preview. Azure will replace the browser-key test later.</small></div><div class="card"><div class="row"><h2>Review Quotes</h2><button class="btn" id="fh-apply" disabled>Apply to manual holdings</button></div><div id="fh-table" class="empty">Fetch quotes to preview them.</div></div><div class="card"><h2>Quote Coverage</h2><div id="fh-coverage"></div></div>');
+page("live-prices","Price Refresh",'<div class="card"><h2>Price Refresh · Schwab primary</h2><p>Fetch US-listed stock and ETF prices in Schwab batches; Finnhub is the fallback. Valid quotes automatically update Holdings market estimates; broker snapshots stay unchanged. Review/apply is optional for manually managed holdings. Quotes are not guaranteed real-time or complete.</p><div class="note">Enter a free, market-data-only API token for testing. It is not saved to your portfolio or GitHub. The browser-only test sends it as a Finnhub URL parameter, so the token may appear in browser/network logs. The browser token is not secret from extensions or network diagnostics. Prefer a protected Azure Function.</div><div class="formgrid"><label>Finnhub API token (session only)<input type="password" id="fh-key" autocomplete="off" placeholder="Paste your free API key"></label><label>Refresh mode<select id="fh-max"><option value="all" selected>All eligible tickers (recommended)</option><option value="10">First 10 (test)</option></select></label></div><div class="actions"><button class="btn" id="fh-refresh">Refresh All — Preview Quotes</button><button class="btn secondary" id="fh-stop" disabled>Stop refresh</button><button class="btn secondary" id="fh-clear">Clear API key</button><button class="btn secondary" id="fh-copy">Copy tickers</button></div><p id="fh-status" role="status" class="muted">Not connected.</p><small>All selected-owner eligible symbols are requested once, at most 40 starts per minute (1.5 seconds apart). Rate-limit responses cause a cooldown. Existing prices are never overwritten unless you approve the preview. Azure will replace the browser-key test later.</small></div><div class="card"><div class="row"><h2>Review Quotes</h2><button class="btn" id="fh-apply" disabled>Apply to manual holdings</button></div><div id="fh-table" class="empty">Fetch quotes to preview them.</div></div><div class="card"><h2>Quote Coverage</h2><div id="fh-coverage"></div></div>');
 page("ai-insights","AI Insights",'<div class="card"><h2>Portfolio Q&A</h2><p>Local calculations answer supported questions directly from your account records. No AI key is needed and nothing is sent to Gemini.</p><div class="formgrid"><label>Scope<select id="ai-scope"><option value="current">Selected owner view</option><option value="all">All owners including managed</option></select></label><label>Question<input id="ai-question" placeholder="What is my estimated dividend income?"></label></div><div class="actions"><button class="btn" id="ai-answer">Answer locally</button><button class="btn secondary" data-ai-q="portfolio">Portfolio overview</button><button class="btn secondary" data-ai-q="dividends">Dividends</button><button class="btn secondary" data-ai-q="energy">Energy / shipping baskets</button><button class="btn secondary" data-ai-q="pnl">Unrealized P&L</button></div><div id="ai-local" class="note">Choose a question or enter your own.</div></div><div class="card"><h2>Gemini Analysis · Review Before Sharing</h2><p>Prepare a grounded prompt using exact figures calculated by the app. Copy to Gemini and review the response. Gemini should explain—not independently invent—account figures.</p><label><input type="checkbox" id="ai-detail" style="width:auto"> Include individual positions, quantities, cost basis and account labels in the prompt</label><div class="actions"><button class="btn" id="ai-prepare">Prepare prompt</button><button class="btn secondary" id="ai-copy">Copy prompt</button></div><label>Review the data you will share<textarea id="ai-prompt" rows="10" readonly></textarea></label><p class="muted">No portfolio data is transmitted automatically. Copy/pasting is explicit; avoid sharing family details you do not want sent to another service.</p><a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer">Open Google AI Studio</a></div><div class="card"><h2>Future in-app Gemini calls</h2><p>Secure Gemini requests will use Azure Functions and Entra authentication. No Gemini secret belongs in this public HTML app.</p></div>');
 const headerSettings=document.createElement("div");
 headerSettings.className="card";
@@ -134,35 +134,44 @@ function storeMarketQuote(symbol,q){
  if(!(Number(q.price)>0)||!Number.isFinite(age)||age< -300000||age>24*3600000)return false;
  const previous=state.marketQuotes[symbol];
  if(previous?.asof&&Date.parse(previous.asof)>Date.parse(q.asof))return false;
- state.marketQuotes[symbol]={price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:"Finnhub REST /quote",fetchedAt:new Date().toISOString()};
+ state.marketQuotes[symbol]={price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,fetchedAt:new Date().toISOString()};
  return true;
+}
+const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
+async function schwabBatch(symbols){
+ const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
+ if(!r.ok)throw Error("Schwab HTTP "+r.status);
+ const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Invalid Schwab response");
+ return d.quotes.filter(q=>q.available&&q.assetType==="EQUITY"&&Number(q.lastPrice)>0&&Number.isFinite(Date.parse(q.tradeTime))&&Date.now()-Date.parse(q.tradeTime)<=86400000&&Date.now()-Date.parse(q.tradeTime)>=-300000).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
+}
+async function fallbackQuote(symbol){
+ const key=el("fh-key")?.value.trim();
+ const wait=Math.max(0,1500-(Date.now()-lastStart));if(wait)await delay(wait);lastStart=Date.now();
+ let r;
+ if(key){
+  r=await fetch("https://api.finnhub.io/api/v1/quote?symbol="+encodeURIComponent(symbol),{headers:{"X-Finnhub-Token":key},cache:"no-store",signal:AbortSignal.timeout(15000)});
+  if(!r.ok)throw Error("Finnhub HTTP "+r.status);
+  const d=await r.json();if(!(d.c>0)||!(d.t>0))throw Error("No valid fallback quote");
+  return {symbol,price:d.c,previousClose:d.pc,asof:new Date(d.t*1000).toISOString(),source:"Finnhub",ok:true};
+ }
+ r=await fetch(schwabOrigin+"/api/quotes",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbols:[symbol]}),signal:AbortSignal.timeout(20000)});
+ if(!r.ok)throw Error("Finnhub gateway HTTP "+r.status);
+ const d=await r.json(),q=d.quotes?.find(x=>x.symbol===symbol);
+ if(!q||!(q.price>0))throw Error(q?.error||"No valid fallback quote");return {...q,ok:true};
 }
 async function refreshTicker(symbol){
  symbol=String(symbol||"").trim().toUpperCase();
  if(!/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol))return;
  if(singleRefreshing||busy){toast("Another quote refresh is in progress.");return}
- const key=el("fh-key")?.value.trim();
- if(!key){toast("Enter your Finnhub API key in Price Refresh first.");return}
  const buttons=[...document.querySelectorAll("[data-refresh-ticker]")].filter(b=>b.dataset.refreshTicker===symbol);
  singleRefreshing=true;buttons.forEach(b=>b.disabled=true);
  try{
-  const wait=Math.max(0,1500-(Date.now()-lastStart));if(wait)await delay(wait);
-  lastStart=Date.now();
-  const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),12000);
-  let response;
-  try{response=await fetch("https://api.finnhub.io/api/v1/quote?symbol="+encodeURIComponent(symbol)+"&token="+encodeURIComponent(key),{cache:"no-store",signal:ctrl.signal})}
-  finally{clearTimeout(timeout)}
-  if(!response.ok)throw Error("Finnhub HTTP "+response.status+(response.status===429?" (rate limited)":""));
-  const data=await response.json();
-  if(!(Number(data.c)>0)||!(Number(data.t)>0))throw Error("No usable Finnhub quote for "+symbol);
-  const asof=new Date(Number(data.t)*1000).toISOString(),age=Date.now()-Date.parse(asof);
-  if(age>24*3600000||age< -300000)throw Error("Returned quote is stale or future-dated: "+asof);
-  if(!storeMarketQuote(symbol,{price:Number(data.c),previousClose:data.pc,asof})){toast(symbol+": saved quote is already newer.");return}
-  await save();
-  toast(symbol+" updated: "+money(data.c)+" · "+new Date(asof).toLocaleTimeString());
+  let q;try{q=(await schwabBatch([symbol])).find(q=>q.symbol===symbol)}catch{}
+  if(!q)q=await fallbackQuote(symbol);
+  if(!storeMarketQuote(symbol,q)){toast(symbol+": quote stale or saved quote newer.");return}
+  await save();toast(symbol+" updated: "+money(q.price)+" · "+q.source);
   document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{symbol}}));
- }catch(error){toast(symbol+": "+String(error.message||error))}
- finally{singleRefreshing=false;buttons.forEach(b=>b.disabled=false)}
+ }catch(e){toast(symbol+": "+e.message)}finally{singleRefreshing=false;buttons.forEach(b=>b.disabled=false)}
 }
 window.marketQuoteRefresh=refreshTicker;
 document.addEventListener("click",e=>{const b=e.target.closest("[data-refresh-ticker]");if(b){e.preventDefault();void refreshTicker(b.dataset.refreshTicker)}});
@@ -174,82 +183,40 @@ const changeText=q=>q.ok&&Number.isFinite(q.previousClose)&&q.previousClose>0?M(
 function showQuotePreview(){
  let good=quotes.filter(q=>q.ok).length,bad=quotes.length-good;
  el("fh-table").className="tablewrap";
- el("fh-table").innerHTML='<table><thead><tr><th>Use</th><th>Symbol</th><th>Current / last</th><th>Previous close</th><th>Change</th><th>Quote timestamp</th><th>Status</th></tr></thead><tbody>'+quotes.map(q=>'<tr><td>'+(q.ok?'<input style="width:auto" type="checkbox" data-sym="'+E(q.symbol)+'" checked>':'—')+'</td><td>'+E(q.symbol)+'</td><td>'+(q.ok?M(q.price):'—')+'</td><td>'+(q.ok&&q.previousClose>0?M(q.previousClose):'—')+'</td><td>'+changeText(q)+'</td><td>'+E(q.asof||'—')+'</td><td>'+E(q.error||(q.ageHours>24?"Possibly stale — inspect":"Review"))+'</td></tr>').join("")+'</tbody></table>';
+ el("fh-table").innerHTML='<table><thead><tr><th>Use</th><th>Symbol</th><th>Current / last</th><th>Previous close</th><th>Change</th><th>Quote timestamp</th><th>Status</th></tr></thead><tbody>'+quotes.map(q=>'<tr><td>'+(q.ok?'<input style="width:auto" type="checkbox" data-sym="'+E(q.symbol)+'" checked>':'—')+'</td><td>'+E(q.symbol)+'</td><td>'+(q.ok?M(q.price):'—')+'</td><td>'+(q.ok&&q.previousClose>0?M(q.previousClose):'—')+'</td><td>'+changeText(q)+'</td><td>'+E(q.asof||'—')+'</td><td>'+E(q.error||(q.source||"Unknown source")+(q.realtime===true?" · real-time feed":q.realtime===false?" · delayed feed":""))+'</td></tr>').join("")+'</tbody></table>';
  el("fh-apply").disabled=!good;
  textStatus(quotes.length,refreshTargetCount,good,bad,stopRequested?"Stopped early; available results shown":"Review retrieved prices before applying");
 }
 let refreshTargetCount=0;
-el("fh-refresh").onclick=async()=>{
- if(busy)return;
- const key=el("fh-key").value.trim(),max=el("fh-max").value;
- const ss=max==="all"?symbols():symbols().slice(0,Number(max));
- if(!key)return alert("Enter your Finnhub token first.");
- if(!ss.length)return alert("No eligible USD stock / ETF tickers in the selected owner view.");
+async function refreshPortfolioPrices(ss){
+ if(busy||singleRefreshing)return;
+ if(!ss.length)return alert("No eligible USD stock / ETF tickers in selected owner view.");
  busy=true;stopRequested=false;refreshTargetCount=ss.length;quotes=[];
- void fetchSpot();
  el("fh-refresh").disabled=true;el("fh-stop").disabled=false;el("fh-apply").disabled=true;
  try{
-  for(let i=0;i<ss.length;i++){
-   if(stopRequested)break;
-   let symbol=ss[i],complete=false;
-   for(let attempt=0;attempt<2&&!complete;attempt++){
+  for(let i=0;i<ss.length&&!stopRequested;i+=20){
+   const chunk=ss.slice(i,i+20);status("Schwab batch "+(i+1)+"–"+(i+chunk.length)+" of "+ss.length);
+   let received=[];try{received=await schwabBatch(chunk)}catch(e){status(e.message+"; trying Finnhub fallback.")}
+   for(const symbol of chunk){
     if(stopRequested)break;
-    const elapsed=Date.now()-lastStart;
-    if(lastStart&&elapsed<requestGapMs){textStatus(i,ss.length,quotes.filter(q=>q.ok).length,quotes.filter(q=>!q.ok).length,"Waiting for request spacing");await delay(requestGapMs-elapsed)}
-    if(stopRequested)break;
-    lastStart=Date.now();
-    textStatus(i,ss.length,quotes.filter(q=>q.ok).length,quotes.filter(q=>!q.ok).length,"Requesting "+symbol);
-    try{
-     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
-     let response;
-     try{
-      response=await fetch("https://api.finnhub.io/api/v1/quote?symbol="+encodeURIComponent(symbol)+"&token="+encodeURIComponent(key),{method:"GET",cache:"no-store",signal:controller.signal});
-     }finally{clearTimeout(timer)}
-     if(response.status===429){
-      if(attempt===0){
-       const retryAfter=response.headers.get("Retry-After");
-       const parsed=retryAfter&&/^\d+$/.test(retryAfter)?Number(retryAfter)*1000:65000;
-       const wait=Math.max(65000,Math.min(parsed,180000));
-       status("Finnhub rate limit (429). Pausing "+Math.ceil(wait/1000)+" seconds; will retry "+symbol+" once. You may stop.");
-       // Stop button remains available during this cooldown.
-       const until=Date.now()+wait;
-       while(Date.now()<until&&!stopRequested)await delay(Math.min(1000,until-Date.now()));
-       continue;
-      }
-      quotes.push({symbol,ok:false,error:"Rate-limited twice (HTTP 429); remaining symbols skipped"});
-      stopRequested=true;complete=true;break;
-     }
-     if(response.status===401||response.status===403){
-      quotes.push({symbol,ok:false,error:"API authorization denied (HTTP "+response.status+"); stopped"});
-      stopRequested=true;complete=true;break;
-     }
-     if(!response.ok)throw Error("HTTP "+response.status);
-     const j=await response.json(),price=Number(j.c),ts=Number(j.t);
-     if(!(price>0)||!(ts>0))throw Error("No valid quote / symbol not covered");
-     quotes.push({symbol,price,previousClose:Number(j.pc)>0?Number(j.pc):null,asof:new Date(ts*1000).toISOString(),source:"Finnhub",ok:true,ageHours:(Date.now()-ts*1000)/3600000});
-     complete=true;
-    }catch(e){
-     const message=e?.name==="AbortError"?"Request timed out":(e instanceof TypeError?"Browser/network request blocked":String(e.message||e));
-     quotes.push({symbol,ok:false,error:message});complete=true;
-    }
+    let q=received.find(q=>q.symbol===symbol);
+    if(!q){try{q=await fallbackQuote(symbol)}catch(e){q={symbol,ok:false,error:e.message}}}
+    const age=Date.now()-Date.parse(q.asof);if(q.ok&&(!Number.isFinite(age)||age>86400000||age< -300000))q={symbol,ok:false,error:"Trade timestamp stale or invalid"};
+    quotes.push(q);
+    textStatus(quotes.length,ss.length,quotes.filter(q=>q.ok).length,quotes.filter(q=>!q.ok).length,"Last processed: "+symbol);
    }
-   textStatus(quotes.length,ss.length,quotes.filter(q=>q.ok).length,quotes.filter(q=>!q.ok).length,"Last processed: "+symbol);
   }
- }finally{
-  busy=false;el("fh-refresh").disabled=false;el("fh-stop").disabled=true;
-  // Apply full-refresh quotes to the independent estimate layer automatically.
   const accepted=quotes.filter(q=>q.ok&&storeMarketQuote(q.symbol,q)).length;
-  let saved=false,saveError="";
-  if(accepted){try{await save();saved=true;document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{fullRefresh:true}}))}catch(err){saveError=String(err.message||err)}}
-  showQuotePreview();
-  if(saved)status(accepted+" market quotes saved automatically; Holdings and estimated totals updated. Broker snapshot unchanged.");
-  else if(saveError)status("Quotes returned, but saving failed: "+saveError);
- }
-};
+  if(accepted){await save();document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{fullRefresh:true}}))}
+  showQuotePreview();status(accepted+" prices updated · "+quotes.filter(q=>q.ok&&q.source==="Charles Schwab").length+" Schwab · "+quotes.filter(q=>q.ok&&q.source!=="Charles Schwab").length+" fallback · "+quotes.filter(q=>!q.ok).length+" unavailable. Broker snapshots unchanged.");toast(accepted+" market prices updated.");
+ }catch(e){status("Refresh failed: "+e.message);toast(e.message)}finally{busy=false;el("fh-refresh").disabled=false;el("fh-stop").disabled=true}
+}
+el("fh-refresh").onclick=()=>{const max=el("fh-max").value;void refreshPortfolioPrices(max==="all"?symbols():symbols().slice(0,Number(max)))};
+window.marketPortfolioRefreshPrices=()=>refreshPortfolioPrices(symbols());
 el("fh-apply").onclick=async()=>{
  const selected=quotes.filter(q=>q.ok&&[...document.querySelectorAll("#fh-table [data-sym]")].some(e=>e.dataset.sym===q.symbol&&e.checked));
  if(!selected.length)return alert("Select a quote to apply.");
- if(!confirm("Apply "+selected.length+" Finnhub prices to eligible manually managed holdings? Market estimates have already been updated from fetched quotes. Connected SnapTrade broker prices remain unchanged."))return;
+ if(!confirm("Apply "+selected.length+" market prices to eligible manually managed holdings? Market estimates have already been updated from fetched quotes. Connected SnapTrade broker prices remain unchanged."))return;
  let changed=0;
  for(let q of selected){
   storeMarketQuote(q.symbol,q);
