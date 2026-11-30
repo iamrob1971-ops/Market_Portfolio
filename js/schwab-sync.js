@@ -24,9 +24,10 @@ function prepare(data){
   const symbols=new Set();
   const holdings=a.positions.map(p=>{
    const symbol=String(p.symbol||"").trim().toUpperCase(),asset=String(p.assetType||"").toUpperCase();
-   if(!symbol||symbols.has(symbol)||!["EQUITY","ETF","MUTUAL_FUND","MONEY_MARKET"].includes(asset)||!numeric(p.longQuantity)||p.longQuantity<=0||(p.shortQuantity!=null&&(!numeric(p.shortQuantity)||p.shortQuantity!==0))||!numeric(p.marketValue)||p.marketValue<0)throw Error("Unsupported or incomplete position in "+label+": "+(symbol||"unknown")+". Only long stocks and funds are supported in this version.");
+   const issue=!symbol?"missing symbol":symbols.has(symbol)?"duplicate symbol":!["EQUITY","ETF","MUTUAL_FUND","MONEY_MARKET","COLLECTIVE_INVESTMENT","CASH_EQUIVALENT","SWEEP_VEHICLE"].includes(asset)?"unsupported asset type "+(asset||"(missing)"):!numeric(p.longQuantity)||p.longQuantity<=0?"missing or nonpositive long quantity":p.shortQuantity!=null&&(!numeric(p.shortQuantity)||p.shortQuantity!==0)?"short quantity present or invalid":!numeric(p.marketValue)||p.marketValue<0?"missing or negative market value":null;
+   if(issue)throw Error("Position "+(symbol||"unknown")+" ("+(asset||"unknown type")+") in "+label+": "+issue+". No records imported.");
    symbols.add(symbol);
-   return {symbol,quantity:p.longQuantity,price:p.marketValue/p.longQuantity,marketValue:p.marketValue,basis:numeric(p.averagePrice)&&p.averagePrice>=0?p.averagePrice*p.longQuantity:null,kind:moneyFunds.has(symbol)||asset==="MONEY_MARKET"?"money":"security",currency:"USD",source:"schwab",quoteSource:"Charles Schwab",quoteAsOf:data.retrievedAt};
+   return {symbol,quantity:p.longQuantity,price:p.marketValue/p.longQuantity,marketValue:p.marketValue,basis:numeric(p.averagePrice)&&p.averagePrice>=0?p.averagePrice*p.longQuantity:null,kind:moneyFunds.has(symbol)||["MONEY_MARKET","CASH_EQUIVALENT","SWEEP_VEHICLE"].includes(asset)?"money":"security",currency:"USD",source:"schwab",quoteSource:"Charles Schwab",quoteAsOf:data.retrievedAt};
   });
   return {key,label,type:String(a.type||"Other"),holdings,meta:{provider:"schwab",providerKey:key,maskedAccountNumber:key,reportedEquity:a.liquidationValue,reportedCash:numeric(a.cashBalance)?a.cashBalance:null,availableFunds:numeric(a.availableFunds)?a.availableFunds:null,currency:"USD",asOf:data.retrievedAt,syncedAt:data.retrievedAt,positionCount:holdings.length,basisMissing:holdings.filter(h=>h.basis==null).length,reconstructedPositionValue:holdings.reduce((n,h)=>n+h.marketValue,0),flaggedMoneyMarketValue:holdings.filter(h=>h.kind==="money").reduce((n,h)=>n+h.marketValue,0)}};
  });
@@ -95,7 +96,7 @@ async function apply(){
   staged=null;el("schwab-review").replaceChildren();el("schwab-paste").value="";msg("Schwab refreshed: "+rows.length+" accounts. Fidelity and unrelated accounts unchanged.");
  }catch(e){msg(e.message+" No snapshot applied.")}finally{busy=false}
 }
-el("schwab-refresh").onclick=async()=>{if(busy)return;busy=true;staged=null;el("schwab-review").replaceChildren();msg("Retrieving Schwab accounts...");try{review(await get("accounts"))}catch(e){msg(e.message+" Use secure viewer / manual transfer if browser access is blocked.")}finally{busy=false}};
+el("schwab-refresh").onclick=async()=>{if(busy)return;busy=true;staged=null;el("schwab-review").replaceChildren();msg("Retrieving Schwab accounts...");try{review(await get("accounts"))}catch(e){msg(e.message+(e instanceof TypeError?" Use secure viewer / manual transfer if browser access is blocked.":""))}finally{busy=false}};
 el("schwab-check").onclick=async()=>{try{const d=await get("status");msg(d.connected?"Connected · estimated reauthorization "+(d.estimatedReauthorizeAt?new Date(d.estimatedReauthorizeAt).toLocaleString():"unknown"):"Not connected. Open secure viewer.")}catch(e){msg(e.message)}};
 el("schwab-login").onclick=()=>window.open(origin+"/.auth/login/aad","_blank","noopener,noreferrer");
 el("schwab-view").onclick=()=>window.open(origin+"/api/schwab/view","_blank","noopener,noreferrer");
