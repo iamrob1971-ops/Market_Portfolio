@@ -98,6 +98,26 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 .holding-ticker-name .holding-money-badge{font-size:9px;padding:2px 5px;margin-top:3px;white-space:nowrap}
 .holding-ticker-refresh,.holding-ticker-ai{display:flex;align-items:center;justify-content:center}
 .holding-ticker-layout .market-ai-row{margin-left:0;white-space:nowrap}
+
+#dashboard .dashboard-holdings-filters{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:8px 0 12px}
+#dashboardBrokerPills{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#dashboard .broker-filter-pill{border:1px solid var(--dash-border);background:var(--dash-card);color:var(--dash-text);border-radius:24px;padding:6px 13px;font-size:13px}
+#dashboard .broker-filter-pill[aria-pressed="true"]{background:var(--dash-accent);border-color:var(--dash-accent);color:white;font-weight:700}
+#dashboard.dashboard-dark .broker-filter-pill[aria-pressed="true"]{color:#17212e}
+#dashboard .dashboard-account-filter{display:flex;align-items:center;gap:8px;color:var(--dash-sub);margin:0}
+#dashboard .dashboard-account-filter select{width:auto;max-width:min(300px,70vw);background:var(--dash-card);color:var(--dash-text);border-color:var(--dash-border);padding:6px 9px}
+.account-edit-dialog{width:min(440px,calc(100vw - 32px));border:1px solid var(--border);border-radius:14px;padding:22px;color:#16283e;background:white}
+.account-edit-dialog::backdrop{background:#0d141e88}
+#holdings.holdings-dark{background:#0d141e;color:#ecf1f7;padding:16px;border-radius:16px;color-scheme:dark}
+#holdings.holdings-dark .card{background:#17212e;color:#ecf1f7;border-color:#324052}
+#holdings.holdings-dark label,#holdings.holdings-dark small,#holdings.holdings-dark .muted,#holdings.holdings-dark th{color:#a5b5ca}
+#holdings.holdings-dark input,#holdings.holdings-dark select,#holdings.holdings-dark textarea{background:#17212e;color:#ecf1f7;border-color:#425269}
+#holdings.holdings-dark .btn.secondary,#holdings.holdings-dark .pill{background:#29384b;color:#e9eef5}
+#holdings.holdings-dark .tablewrap td,#holdings.holdings-dark .tablewrap th{border-color:#2d3c4d}
+#holdings.holdings-dark .ticker-refresh{background:#26354a;color:#efca7c;border-color:#425269}
+#holdings.holdings-dark .positive{color:#77cfa7}#holdings.holdings-dark .negative{color:#ff8f9b}
+#holdings.holdings-dark .holdings-config,#holdings.holdings-dark .empty{background:#1f2b3a;color:#b5c3d4;border-color:#324052}
+#holdings.holdings-dark .quote-time{color:#a8b7c8}
 </style></head><body>
 <header><div><h1>◈ Market Portfolio</h1><small>Local-first investment dashboard · Connected + manual</small></div><div class="row"><select class="top-select" id="ownerFilter" aria-label="Portfolio view"></select><button class="btn secondary" id="recalculate">↻ Recalculate</button></div></header>
 <main><div class="note">Portfolio records stay in this browser. Connected Fidelity and Schwab accounts use secured snapshots through Azure; other accounts may be manual. Broker-reported equity is used for connected account totals. Market quotes are maintained separately. Never enter brokerage credentials here.</div>
@@ -122,7 +142,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
    <div><h2>Holdings</h2><small>Same saved columns as your Holdings view · per-ticker ↻ refresh</small></div>
    <div class="dashboard-holdings-tools"><label class="sr-only" for="dashboardHoldingsSearch">Search holdings</label><input type="search" id="dashboardHoldingsSearch" placeholder="Search ticker or account…" autocomplete="off"><button type="button" class="btn secondary" id="dashboardHoldingsColumns">⚙ Columns</button><button type="button" class="btn secondary" id="dashboardHoldingsFull">Full holdings</button></div>
   </div>
-  <div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
+  <div class="dashboard-holdings-filters"><div id="dashboardBrokerPills" role="group" aria-label="Filter holdings by brokerage"></div><label class="dashboard-account-filter">Account <select id="dashboardAccountFilter" aria-label="Filter dashboard holdings by account"></select></label></div><div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
   <div class="dashboard-holdings-footer"><span id="dashboardHoldingsCount" class="muted"></span><button id="dashboardHoldingsMore" class="btn secondary" type="button">Show more</button></div>
  </div>
  <div class="dashboard-secondary-grid">
@@ -138,7 +158,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
  </details>
  <details class="dashboard-details card" id="dashboardReconciliation"><summary>Statement reconciliation</summary><div id="reconciliation"></div></details>
  </section>
-<section id="accounts" class="tab"><div class="grid"><div class="card"><h2>Owner Groups</h2><form id="ownerForm" class="formgrid"><label>Group name<input name="name" required placeholder="e.g. Mom"></label><label>Reporting group<select name="primary"><option value="false">Managed / separate</option><option value="true">Include in My Portfolio</option></select></label><div class="actions"><button class="btn">Add owner group</button></div></form><div id="ownerList"></div></div><div class="card"><h2>Add Account</h2><form id="accountForm" class="formgrid"><label>Owner group<select name="ownerId" id="accountOwner" required></select></label><label>Brokerage<input name="broker" required placeholder="Fidelity"></label><label>Account label<input name="name" required placeholder="Roth IRA"></label><label>Account type<select name="type"><option>Brokerage</option><option>Roth IRA</option><option>Traditional IRA</option><option>Joint</option><option>Custodial</option><option>401(k)</option><option>Other</option></select></label><div class="actions"><button class="btn">Add account</button></div></form></div></div><div class="card"><h2>Accounts</h2><div id="accountsTable"></div></div></section>
+<section id="accounts" class="tab"><div class="grid"><div class="card"><h2>Owner Groups</h2><form id="ownerForm" class="formgrid"><label>Group name<input name="name" required placeholder="e.g. Mom"></label><label>Reporting group<select name="primary"><option value="false">Managed / separate</option><option value="true">Include in My Portfolio</option></select></label><div class="actions"><button class="btn">Add owner group</button></div></form><div id="ownerList"></div></div><div class="card"><h2>Add Account</h2><form id="accountForm" class="formgrid"><label>Owner group<select name="ownerId" id="accountOwner" required></select></label><label>Brokerage<input name="broker" required placeholder="Fidelity"></label><label>Account label<input name="name" required placeholder="Roth IRA"></label><label>Account type<select name="type"><option>Brokerage</option><option>Roth IRA</option><option>Traditional IRA</option><option>Joint</option><option>Custodial</option><option>401(k)</option><option>Other</option></select></label><div class="actions"><button class="btn">Add account</button></div></form></div></div><div class="card"><h2>Accounts</h2><div id="accountsTable"></div></div><dialog id="accountEditDialog" class="account-edit-dialog"><form id="accountEditForm"><h2>Edit account</h2><p id="accountEditIdentity" class="muted"></p><label>Account nickname<input name="name" required maxlength="100"></label><label>Owner group<select name="ownerId" required></select></label><label>Account type<select name="type" required></select></label><small>These are local reporting labels. Brokerage identity and positions are not changed.</small><div class="actions"><button type="submit" class="btn">Save account</button><button type="button" class="btn secondary" id="accountEditCancel">Cancel</button></div></form></dialog></section>
 <section id="holdings" class="tab"><div class="card"><label for="holdingsAccountFilter">View account</label><select id="holdingsAccountFilter"><option value="">All accounts in selected portfolio</option></select></div><div class="card"><h2>Add / Update Holding</h2><small>Enter aggregate position cost basis, not per-share purchase price. A position is unique by account and ticker.</small><form id="holdingForm" class="formgrid"><label>Account<select name="accountId" id="holdingAccount" required></select></label><label>Ticker<input name="symbol" required placeholder="SCHD"></label><label>Quantity<input name="quantity" type="number" step="any" min="0" required></label><label>Total cost basis ($)<input name="basis" type="number" step="any" min="0" required></label><label>Manual price ($)<input name="price" type="number" step="any" min="0" required></label><label>Type<select name="kind"><option value="security">Stock / ETF / Fund</option><option value="money">Money market fund</option></select></label><div class="actions"><button class="btn">Save holding</button></div></form></div><div class="card"><h2>Cash Balances</h2><form id="cashForm" class="formgrid"><label>Account<select name="accountId" id="cashAccount" required></select></label><label>Cash balance ($)<input name="amount" type="number" step="any" min="0" required></label><div class="actions"><button class="btn">Save cash</button></div></form><p id="cashAccountDetail" class="muted" role="status"></p><small>Manual cash excludes money market positions. Connected cash is read-only and may overlap with money market holdings; it is not added twice.</small></div><div class="card"><div class="row"><h2>Holdings & P&L</h2><div class="actions" style="margin:0"><button class="btn secondary" id="holdings-config-toggle" type="button" aria-expanded="false" aria-controls="holdings-column-config">⚙ Customize columns</button><button class="btn secondary" id="exportHoldings">Export holdings CSV</button></div></div><div id="holdings-column-config" class="hidden holdings-config"><strong>Select columns</strong><p class="muted" style="margin:4px 0 10px">Choose the fields to display; Save View remembers them on this browser.</p><div class="holdings-column-grid" id="holdings-column-options"></div><div class="actions"><button type="button" class="btn" id="holdings-view-save">Save View</button><button type="button" class="btn secondary" id="holdings-view-reset">Restore Default</button><span class="muted" id="holdings-view-status"></span></div></div><div id="holdingsTable"></div></div></section>
 <section id="transactions" class="tab"><div class="card"><h2>Record Buy / Sell</h2><p class="muted">Local journal only — no brokerage order is placed. Select the exact holding row, particularly when the same ticker has multiple imported lots. Sales use proportional cost basis, not a tax-lot election.</p><form id="txForm" class="formgrid">
 <label>Holding<select name="holdingId" id="txHolding" required></select></label>
@@ -371,11 +391,28 @@ function renderDashboardMarketStrip(){
   return '<div class="dash-ticker" title="'+esc(x?.source||"Saved market observation")+'"><span class="dash-ticker-name">'+esc(item.label)+'</span><button type="button" class="dash-refresh" data-refresh-market="'+esc(item.id)+'" title="Refresh '+esc(item.label)+'" aria-label="Refresh '+esc(item.label)+'">↻</button><strong class="dash-ticker-value">'+shown+'</strong><span class="dash-ticker-move">'+changeHTML+'</span><span class="dash-ticker-time">'+esc(dateText(x?.asof||x?.fetchedAt))+'</span></div>';
  }).join("");
 }
-let dashboardHoldingsExpanded=false;
+let dashboardHoldingsExpanded=false,dashboardBroker="";
+function dashboardBrokerKey(a){return String(a?.broker||"").trim().toLowerCase()}
+function renderDashboardFilters(){
+ const aa=accounts(),brokers=new Map();
+ for(const a of aa)if(!brokers.has(dashboardBrokerKey(a)))brokers.set(dashboardBrokerKey(a),a.broker||"Other");
+ if(dashboardBroker&&!brokers.has(dashboardBroker))dashboardBroker="";
+ const host=$("dashboardBrokerPills");host.replaceChildren();
+ for(const [key,name] of [["","All brokers"],...brokers]){
+  const b=document.createElement("button");b.type="button";b.className="broker-filter-pill";b.textContent=name;b.setAttribute("aria-pressed",String(key===dashboardBroker));
+  b.onclick=()=>{dashboardBroker=key;dashboardHoldingsExpanded=false;renderDashboardHoldings()};host.append(b);
+ }
+ const sel=$("dashboardAccountFilter"),prior=sel.value,eligible=aa.filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
+ sel.replaceChildren(new Option("All accounts",""),...eligible.map(a=>new Option(label(a),a.id)));
+ sel.value=eligible.some(a=>a.id===prior)?prior:"";
+}
+
 function renderDashboardHoldings(){
- const host=$("dashboardHoldingsTable"),tableSource=$("holdingsTable"),counter=$("dashboardHoldingsCount"),more=$("dashboardHoldingsMore");
- if(!host||!tableSource)return;
- host.innerHTML=tableSource.innerHTML;
+ const host=$("dashboardHoldingsTable"),counter=$("dashboardHoldingsCount"),more=$("dashboardHoldingsMore");
+ if(!host)return;
+ renderDashboardFilters();
+ const selected=$("dashboardAccountFilter").value,eligible=new Set(accounts().filter(a=>(!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker)&&(!selected||a.id===selected)).map(a=>a.id));
+ host.innerHTML=renderHoldingTable(holdings().filter(h=>eligible.has(h.accountId)));
  const query=($("dashboardHoldingsSearch")?.value||"").trim().toLowerCase();
  const rows=[...host.querySelectorAll("tbody tr")],matches=rows.filter(r=>r.textContent.toLowerCase().includes(query));
  const cap=dashboardHoldingsExpanded?Infinity:12;let shown=0;
@@ -393,6 +430,33 @@ function renderDashboardHoldings(){
  if(more){more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length}
 }
 
+function renderHoldingTable(rows){
+ const visibleHoldingColumns=new Set(holdingColumns());
+ const visibleHoldingsHeaders=holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([,title])=>title);
+ return holdingsTable(visibleHoldingsHeaders,sortedHoldings(rows).map(h=>{
+  const q=usableMarketQuote(h),price=effectivePrice(h),prior=Number(q?.previousClose??h.previousClose),v=estimatedValue(h),p=estimatedProfit(h);
+  const eligible=h.kind!=="money"&&(!h.currency||h.currency==="USD")&&/^[A-Z][A-Z0-9.-]{0,14}$/.test(String(h.symbol||"").toUpperCase());
+  const action=eligible?'<button type="button" class="ticker-refresh" data-refresh-ticker="'+esc(h.symbol.toUpperCase())+'" title="Refresh only '+esc(h.symbol)+' from Finnhub" aria-label="Refresh quote for '+esc(h.symbol)+'">↻</button> ':'';
+  const quoteTime=q?'<small class="quote-time" title="Quote observed '+esc(new Date(q.asof).toLocaleString())+'">'+esc(new Intl.DateTimeFormat("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(q.asof)))+'</small>':'<small class="quote-time" title="'+esc(h.quoteSource||"Recorded price")+'">Broker snapshot</small>';
+  const brokerPrice=["snaptrade","schwab"].includes(h.source)?'Broker price '+money(h.price):'Recorded price '+money(h.price);
+  const cell={
+    account:esc(label(state.accounts.find(a=>a.id===h.accountId))),
+    ticker:'<div class="holding-ticker-layout"><div class="holding-ticker-name"><strong>'+esc(h.symbol)+'</strong>'+(h.kind==="money"?' <span class="pill holding-money-badge">Money fund</span>':"")+'</div><div class="holding-ticker-refresh">'+action+'</div><div class="holding-ticker-ai">'+'<button type="button" class="market-ai-row" data-ai-holding="'+esc(String(h.symbol||"").toUpperCase())+'" title="Open AI research for '+esc(h.symbol)+'" aria-label="Open AI research for '+esc(h.symbol)+'">✨ AI</button>'+'</div></div>',
+    shares:num(h.quantity),
+    last:money(price)+quoteTime,
+    broker:money(h.price),
+    previous:prior>0?money(prior):"—",
+    change:prior>0?'<span class="'+(price>=prior?"positive":"negative")+'">'+money(price-prior)+' ('+pct((price-prior)/prior*100)+')</span>':"—",
+    positionDay:prior>0?'<span class="'+(price>=prior?"positive":"negative")+'">'+money((price-prior)*h.quantity)+'</span>':"—",
+    value:money(v),
+    basis:h.basis==null?"—":money(h.basis),
+    pnl:p==null?"—":'<span class="'+(p>=0?"positive":"negative")+'">'+money(p)+'</span>',
+    source:q?'Finnhub · '+esc(new Date(q.asof).toLocaleString()):esc(h.quoteSource||"Recorded"),
+    action:["snaptrade","schwab"].includes(h.source)?"Synced":b("deleteHolding",h.id,"Delete")
+  };
+  return '<tr data-holding-id="'+esc(h.id)+'">'+holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([key])=>td(cell[key])).join("")+'</tr>';
+ }));
+}
 function render(){
  const o=$("ownerFilter");let current=filter;o.innerHTML='<option value="mine">My Portfolio</option><option value="all">All Portfolios (oversight)</option>'+state.owners.filter(x=>!x.primary).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join("");o.value=current;if(!o.value)filter="mine",o.value="mine";
  const acc=accounts(),hs=holdings(),t=totals();
@@ -400,6 +464,7 @@ function render(){
  renderDashboardMarketStrip();
  renderDashboardCheckpointTrend();
  $("dashboard").classList.toggle("dashboard-dark",state.dashboardTheme==="dark");
+ $("holdings").classList.toggle("holdings-dark",state.dashboardTheme==="dark");
  $("dashboard").classList.toggle("dashboard-private",!!state.dashboardPrivacyHidden);
  $("dashboardPrivacyToggle").textContent=state.dashboardPrivacyHidden?"◉ Show balances":"◉ Hide balances";
  $("dashboardPrivacyToggle").setAttribute("aria-pressed",String(!!state.dashboardPrivacyHidden));
@@ -444,33 +509,8 @@ function render(){
  $("basketPositions").innerHTML=table(["Basket","Account","Ticker","Shares","Market Value","Basis","P&L"],holdings().filter(h=>h.basketId).map(h=>'<tr>'+td(esc(state.baskets.find(b=>b.id===h.basketId)?.name||"Unassigned"))+td(esc(label(state.accounts.find(a=>a.id===h.accountId))))+td(esc(h.symbol))+td(num(h.quantity))+td(money(value(h)))+td(money(h.basis))+td(money(profit(h)))+'</tr>'));
  selectOptions($("accountOwner"),state.owners,x=>x.name);renderHoldingsAccountSelectors();selectOptions($("divHolding"),state.holdings,x=>x.symbol+" — "+label(state.accounts.find(a=>a.id===x.accountId)));
  $("ownerList").innerHTML=table(["Owner","My portfolio?","Action"],state.owners.map(x=>'<tr>'+td(esc(x.name))+td(x.primary?"Yes":"No")+td(x.id==="me"?"Default":b("toggleOwner",x.id,x.primary?"Exclude":"Include"))+'</tr>'));
- $("accountsTable").innerHTML=table(["Owner","Broker","Label","Type","Value","Action"],state.accounts.map(a=>'<tr>'+td(esc(state.owners.find(o=>o.id===a.ownerId)?.name||"Unknown"))+td(esc(a.broker))+td(esc(a.name)+(["snaptrade","schwab"].includes(a.connected?.provider)?' <span class="pill">Connected · '+esc(a.connected.provider==='schwab'?'Schwab':'SnapTrade')+'</span>':""))+td(esc(a.type))+td(money(totals([a]).total))+td('<button class="btn secondary" data-op="renameAccount" data-id="'+esc(a.id)+'">Rename</button> '+(["snaptrade","schwab"].includes(a.connected?.provider)?"Synced":b("deleteAccount",a.id,"Delete")))+'</tr>'));
- const allHoldingsColumns=holdingColumnDefs.map(x=>x[0]);
- const visibleHoldingColumns=new Set(holdingColumns());
- const visibleHoldingsHeaders=holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([,title])=>title);
- $("holdingsTable").innerHTML=holdingsTable(visibleHoldingsHeaders,sortedHoldings(holdingsViewRows()).map(h=>{
-  const q=usableMarketQuote(h),price=effectivePrice(h),prior=Number(q?.previousClose??h.previousClose),v=estimatedValue(h),p=estimatedProfit(h);
-  const eligible=h.kind!=="money"&&(!h.currency||h.currency==="USD")&&/^[A-Z][A-Z0-9.-]{0,14}$/.test(String(h.symbol||"").toUpperCase());
-  const action=eligible?'<button type="button" class="ticker-refresh" data-refresh-ticker="'+esc(h.symbol.toUpperCase())+'" title="Refresh only '+esc(h.symbol)+' from Finnhub" aria-label="Refresh quote for '+esc(h.symbol)+'">↻</button> ':'';
-  const quoteTime=q?'<small class="quote-time" title="Quote observed '+esc(new Date(q.asof).toLocaleString())+'">'+esc(new Intl.DateTimeFormat("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(q.asof)))+'</small>':'<small class="quote-time" title="'+esc(h.quoteSource||"Recorded price")+'">Broker snapshot</small>';
-  const brokerPrice=["snaptrade","schwab"].includes(h.source)?'Broker price '+money(h.price):'Recorded price '+money(h.price);
-  const cell={
-    account:esc(label(state.accounts.find(a=>a.id===h.accountId))),
-    ticker:'<div class="holding-ticker-layout"><div class="holding-ticker-name"><strong>'+esc(h.symbol)+'</strong>'+(h.kind==="money"?' <span class="pill holding-money-badge">Money fund</span>':"")+'</div><div class="holding-ticker-refresh">'+action+'</div><div class="holding-ticker-ai">'+'<button type="button" class="market-ai-row" data-ai-holding="'+esc(String(h.symbol||"").toUpperCase())+'" title="Open AI research for '+esc(h.symbol)+'" aria-label="Open AI research for '+esc(h.symbol)+'">✨ AI</button>'+'</div></div>',
-    shares:num(h.quantity),
-    last:money(price)+quoteTime,
-    broker:money(h.price),
-    previous:prior>0?money(prior):"—",
-    change:prior>0?'<span class="'+(price>=prior?"positive":"negative")+'">'+money(price-prior)+' ('+pct((price-prior)/prior*100)+')</span>':"—",
-    positionDay:prior>0?'<span class="'+(price>=prior?"positive":"negative")+'">'+money((price-prior)*h.quantity)+'</span>':"—",
-    value:money(v),
-    basis:h.basis==null?"—":money(h.basis),
-    pnl:p==null?"—":'<span class="'+(p>=0?"positive":"negative")+'">'+money(p)+'</span>',
-    source:q?'Finnhub · '+esc(new Date(q.asof).toLocaleString()):esc(h.quoteSource||"Recorded"),
-    action:["snaptrade","schwab"].includes(h.source)?"Synced":b("deleteHolding",h.id,"Delete")
-  };
-  return '<tr data-holding-id="'+esc(h.id)+'">'+holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([key])=>td(cell[key])).join("")+'</tr>';
- }));
+ $("accountsTable").innerHTML=table(["Owner","Broker","Label","Account #","Type","Value","Action"],state.accounts.map(a=>'<tr>'+td(esc(state.owners.find(o=>o.id===a.ownerId)?.name||"Unknown"))+td(esc(a.broker))+td(esc(a.name)+(["snaptrade","schwab"].includes(a.connected?.provider)?' <span class="pill">Connected · '+esc(a.connected.provider==='schwab'?'Schwab':'SnapTrade')+'</span>':""))+td(esc(maskedAccountLabel(a)))+td(esc(a.type))+td(money(totals([a]).total))+td('<button class="btn secondary" data-op="renameAccount" data-id="'+esc(a.id)+'">Edit</button> '+(["snaptrade","schwab"].includes(a.connected?.provider)?"Synced":b("deleteAccount",a.id,"Delete")))+'</tr>'));
+ $("holdingsTable").innerHTML=renderHoldingTable(holdingsViewRows());
  renderDashboardHoldings();
  $("dividendTable").innerHTML='<div class="grid"><div class="card"><small>Annual income · current selection</small><div class="metric">'+money(t.income)+'</div></div><div class="card"><small>Average monthly equivalent</small><div class="metric">'+money(t.income/12)+'</div></div></div>'+table(["Account","Ticker","Distribution/share","Frequency","Annual Est.","Next date","Action"],hs.filter(h=>state.dividends.some(d=>d.holdingId===h.id)).map(h=>{let d=state.dividends.find(d=>d.holdingId===h.id);return '<tr>'+td(esc(label(state.accounts.find(a=>a.id===h.accountId))))+td(esc(h.symbol))+td(money(d.perShare))+td(num(d.frequency)+"/yr")+td(money(dividends(h)))+td(esc(d.nextDate||"Unknown"))+td(b("deleteDividend",d.id,"Delete"))+'</tr>'}));
  $("marketTable").innerHTML=table(["Indicator","Value","Daily %","Updated","Action"],state.market.map(x=>'<tr>'+td(esc(x.symbol))+td(num(x.value)+" "+esc(x.units))+td(pct(x.change))+td(esc(x.updated.slice(0,16).replace("T"," ")))+td(b("deleteMarket",x.id,"Delete"))+'</tr>'))
@@ -535,7 +575,29 @@ e.target.reset();$("txForm").elements.date.value=new Date().toISOString().slice(
 $("basketForm").onsubmit=async e=>{e.preventDefault();let name=formData("basketForm").name.trim();if(!name)return;if(state.baskets.some(b=>b.name.toLowerCase()===name.toLowerCase()))return alert("Basket already exists");state.baskets.push({id:uid(),name});e.target.reset();await save();toast("Basket created")};
 $("assignBasketForm").onsubmit=async e=>{e.preventDefault();let f=formData("assignBasketForm"),h=state.holdings.find(h=>h.id===f.holdingId);if(!h)return;h.basketId=f.basketId||null;await save();toast("Basket assignment saved")};
 $("marketForm").onsubmit=async e=>{e.preventDefault();let f=formData("marketForm"),symbol=f.symbol.trim().toUpperCase(),value=Number(f.value),change=Number(f.change);if(![value,change].every(Number.isFinite))return;let x=state.market.find(x=>x.symbol===symbol);if(x)Object.assign(x,{value,change,units:f.units,updated:new Date().toISOString()});else state.market.push({id:uid(),symbol,value,change,units:f.units,updated:new Date().toISOString()});e.target.reset();await save();toast("Indicator saved")};
-document.body.addEventListener("click",async e=>{let x=e.target.closest("[data-op]");if(!x)return;let {op,id}=x.dataset;if(op==="renameAccount"){const a=state.accounts.find(a=>a.id===id);if(!a)return;const entered=prompt("Account nickname (does not change broker identity):",a.name);if(entered===null)return;const name=entered.trim();if(!name||name.length>100)return alert("Enter a nickname of 1–100 characters.");if(state.accounts.some(other=>other.id!==id&&String(other.name).trim().toLowerCase()===name.toLowerCase()))return alert("Choose a unique account nickname.");const previous=a.name;a.name=name;try{await save();toast("Account renamed")}catch(err){a.name=previous;render();alert("Rename failed: "+err.message)}return}if(op==="toggleOwner"){let o=state.owners.find(o=>o.id===id);o.primary=!o.primary;await save();return}if(!confirm("Delete this record? Related records may also be removed."))return;if(op==="deleteAccount"){if(state.transactions.some(t=>t.accountId===id))return alert("Account has transactions; preserve history.");state.accounts=state.accounts.filter(a=>a.id!==id);let keep=new Set(state.accounts.map(a=>a.id));state.holdings=state.holdings.filter(h=>keep.has(h.accountId));state.cash=state.cash.filter(c=>keep.has(c.accountId))}if(op==="deleteHolding"){if(state.transactions.some(t=>t.holdingId===id))return alert("Holding has transactions; preserve history.");state.holdings=state.holdings.filter(h=>h.id!==id)}if(op==="deleteDividend")state.dividends=state.dividends.filter(d=>d.id!==id);if(op==="deleteMarket")state.market=state.market.filter(m=>m.id!==id);if(op==="deleteBasket"){state.baskets=state.baskets.filter(b=>b.id!==id);state.holdings.forEach(h=>{if(h.basketId===id)h.basketId=null})}let keepH=new Set(state.holdings.map(h=>h.id));state.dividends=state.dividends.filter(d=>keepH.has(d.holdingId));await save()});
+let editingAccountId=null;
+function maskedAccountLabel(a){const raw=String(a.connected?.maskedAccountNumber||a.connected?.providerKey||"");const match=raw.match(/(\d{4})$/);return match?"•••• "+match[1]:"—"}
+function openAccountEditor(id){
+ const a=state.accounts.find(a=>a.id===id);if(!a)return;
+ const dialog=$("accountEditDialog"),form=$("accountEditForm");editingAccountId=id;
+ $("accountEditIdentity").textContent=a.broker+" · "+maskedAccountLabel(a)+(a.connected?" · Connected":" · Manual");
+ form.elements.name.value=a.name;
+ form.elements.ownerId.replaceChildren(...state.owners.map(o=>new Option(o.name,o.id)));form.elements.ownerId.value=a.ownerId;
+ const types=[...new Set(["Brokerage","Cash","Margin","Roth IRA","Traditional IRA","Rollover IRA","SEP IRA","SIMPLE IRA","Inherited IRA","Joint","Custodial","401(k)","Trust","Other",a.type].filter(Boolean))];
+ form.elements.type.replaceChildren(...types.map(t=>new Option(t,t)));form.elements.type.value=a.type||"Other";
+ dialog.showModal();
+}
+$("accountEditCancel").onclick=()=>$("accountEditDialog").close();
+$("accountEditForm").onsubmit=async e=>{
+ e.preventDefault();const form=e.currentTarget,a=state.accounts.find(a=>a.id===editingAccountId);if(!a)return;
+ const name=form.elements.name.value.trim(),ownerId=form.elements.ownerId.value,type=form.elements.type.value;
+ if(!name||name.length>100||!state.owners.some(o=>o.id===ownerId)||!type)return alert("Choose a valid name, owner and account type.");
+ if(state.accounts.some(other=>other.id!==a.id&&String(other.name).trim().toLowerCase()===name.toLowerCase()))return alert("Choose a unique account nickname.");
+ const previous={name:a.name,ownerId:a.ownerId,type:a.type};Object.assign(a,{name,ownerId,type});
+ const button=form.querySelector('[type="submit"]');button.disabled=true;
+ try{await save();$("accountEditDialog").close();toast("Account updated")}catch(err){Object.assign(a,previous);render();alert("Account update failed: "+err.message)}finally{button.disabled=false}
+};
+document.body.addEventListener("click",async e=>{let x=e.target.closest("[data-op]");if(!x)return;let {op,id}=x.dataset;if(op==="renameAccount"){openAccountEditor(id);return}if(op==="toggleOwner"){let o=state.owners.find(o=>o.id===id);o.primary=!o.primary;await save();return}if(!confirm("Delete this record? Related records may also be removed."))return;if(op==="deleteAccount"){if(state.transactions.some(t=>t.accountId===id))return alert("Account has transactions; preserve history.");state.accounts=state.accounts.filter(a=>a.id!==id);let keep=new Set(state.accounts.map(a=>a.id));state.holdings=state.holdings.filter(h=>keep.has(h.accountId));state.cash=state.cash.filter(c=>keep.has(c.accountId))}if(op==="deleteHolding"){if(state.transactions.some(t=>t.holdingId===id))return alert("Holding has transactions; preserve history.");state.holdings=state.holdings.filter(h=>h.id!==id)}if(op==="deleteDividend")state.dividends=state.dividends.filter(d=>d.id!==id);if(op==="deleteMarket")state.market=state.market.filter(m=>m.id!==id);if(op==="deleteBasket"){state.baskets=state.baskets.filter(b=>b.id!==id);state.holdings.forEach(h=>{if(h.basketId===id)h.basketId=null})}let keepH=new Set(state.holdings.map(h=>h.id));state.dividends=state.dividends.filter(d=>keepH.has(d.holdingId));await save()});
 document.addEventListener("click",async e=>{
  const button=e.target.closest("#saveSnapshot");if(!button)return;
  if(!accounts().length)return alert("No accounts available.");
@@ -579,9 +641,10 @@ $("dashboardThemeToggle").onclick=async()=>{
  state.dashboardTheme=state.dashboardTheme==="dark"?"light":"dark";
  try{await save()}catch(err){state.dashboardTheme=previous;render();alert("Theme setting could not be saved: "+String(err.message||err))}
 };
-$("dashboardHoldingsSearch").addEventListener("input",()=>renderDashboardHoldings());
+$("dashboardHoldingsSearch").addEventListener("input",()=>{dashboardHoldingsExpanded=false;renderDashboardHoldings()});
+$("dashboardAccountFilter").onchange=()=>{dashboardHoldingsExpanded=false;renderDashboardHoldings()};
 $("dashboardHoldingsMore").onclick=()=>{dashboardHoldingsExpanded=!dashboardHoldingsExpanded;renderDashboardHoldings()};
-$("dashboardHoldingsFull").onclick=()=>tab("holdings");
+$("dashboardHoldingsFull").onclick=()=>{const id=$("dashboardAccountFilter").value;$("holdingsAccountFilter").value=id;render();tab("holdings")};
 $("dashboardHoldingsColumns").onclick=()=>{
  tab("holdings");
  const config=$("holdings-column-config");
