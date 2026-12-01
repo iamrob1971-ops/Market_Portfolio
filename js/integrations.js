@@ -214,6 +214,19 @@ async function refreshPortfolioPrices(ss){
 el("fh-refresh").onclick=()=>{const max=el("fh-max").value;void refreshPortfolioPrices(max==="all"?symbols():symbols().slice(0,Number(max)))};
 window.marketPortfolioRefreshPrices=()=>refreshPortfolioPrices(symbols());
 window.marketSchwabBatch=schwabBatch;
+const indexMap={"^GSPC":"$SPX","^DJI":"$DJI","^IXIC":"$COMPX"};
+window.marketIndexRefresh=async(id)=>{
+ const selected=id?[id]:Object.keys(indexMap),statusEl=el("dashboardIndexStatus");if(statusEl)statusEl.textContent="Testing Schwab index symbols…";
+ try{const symbols=selected.map(k=>indexMap[k]);if(symbols.some(x=>!x))throw Error("Unknown index");
+ const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
+ if(!r.ok)throw Error("Schwab HTTP "+r.status);const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Unexpected quote response");
+ let updated=0;const results=[];for(const k of selected){const q=d.quotes.find(x=>x.symbol===indexMap[k]),age=Date.now()-Date.parse(q?.tradeTime||q?.quoteTime);
+ if(!q?.available||q.assetType!=="INDEX"||!(q.lastPrice>0)||!Number.isFinite(age)||age< -300000||age>86400000){results.push(indexMap[k]+": unavailable or unverified index");continue}
+ if(!state.indexQuotes)state.indexQuotes={};const asof=q.tradeTime||q.quoteTime;const old=state.indexQuotes[k];if(old?.asof&&Date.parse(old.asof)>Date.parse(asof)){results.push(indexMap[k]+": newer saved value retained");continue}
+ state.indexQuotes[k]={price:q.lastPrice,change:q.netChange,changePct:q.netPercentChange,asof,source:"Schwab index · "+indexMap[k],fetchedAt:d.retrievedAt};updated++;results.push(indexMap[k]+": "+q.lastPrice)}
+ if(updated)await save();if(statusEl)statusEl.textContent=results.join(" · ")+" · "+new Date().toLocaleTimeString();return updated?{updated}: {error:results.join(" · ")};
+ }catch(e){if(statusEl)statusEl.textContent="Index refresh: "+e.message;return {error:e.message}}
+};
 el("fh-apply").onclick=async()=>{
  const selected=quotes.filter(q=>q.ok&&[...document.querySelectorAll("#fh-table [data-sym]")].some(e=>e.dataset.sym===q.symbol&&e.checked));
  if(!selected.length)return alert("Select a quote to apply.");
