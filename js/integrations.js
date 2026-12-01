@@ -103,7 +103,7 @@ async function fetchSpot(onlyId){
 spotButton.onclick=()=>void fetchSpot();
 window.marketSpotRefresh=id=>fetchSpot(id);
 
-const status=s=>el("fh-status").textContent=s;
+const status=s=>{el("fh-status").textContent=s;const d=el("dashboardPriceStatus");if(d)d.textContent=s};
 async function clipboard(t){try{await navigator.clipboard.writeText(t);toast("Copied to clipboard")}catch(e){alert("Clipboard permission unavailable; use HTTPS.")}}
 el("fh-copy").onclick=()=>clipboard(symbols().join(", "));
 el("fh-clear").onclick=()=>{el("fh-key").value="";status("Session key cleared.")};
@@ -134,7 +134,7 @@ function storeMarketQuote(symbol,q){
  if(!(Number(q.price)>0)||!Number.isFinite(age)||age< -300000||age>24*3600000)return false;
  const previous=state.marketQuotes[symbol];
  if(previous?.asof&&Date.parse(previous.asof)>Date.parse(q.asof))return false;
- state.marketQuotes[symbol]={price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,fetchedAt:new Date().toISOString()};
+ state.marketQuotes[symbol]={price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,totalVolume:q.totalVolume??null,fetchedAt:new Date().toISOString()};
  return true;
 }
 const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
@@ -142,7 +142,7 @@ async function schwabBatch(symbols){
  const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
  if(!r.ok)throw Error("Schwab HTTP "+r.status);
  const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Invalid Schwab response");
- return d.quotes.filter(q=>q.available&&q.assetType==="EQUITY"&&Number(q.lastPrice)>0&&Number.isFinite(Date.parse(q.tradeTime))&&Date.now()-Date.parse(q.tradeTime)<=86400000&&Date.now()-Date.parse(q.tradeTime)>=-300000).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
+ return d.quotes.filter(q=>q.available&&["EQUITY","ETF"].includes(q.assetType)&&Number(q.lastPrice)>0&&Number.isFinite(Date.parse(q.tradeTime))&&Date.now()-Date.parse(q.tradeTime)<=86400000&&Date.now()-Date.parse(q.tradeTime)>=-300000).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
 }
 async function fallbackQuote(symbol){
  const key=el("fh-key")?.value.trim();
@@ -189,9 +189,9 @@ function showQuotePreview(){
 }
 let refreshTargetCount=0;
 async function refreshPortfolioPrices(ss){
- if(busy||singleRefreshing)return;
- if(!ss.length)return alert("No eligible USD stock / ETF tickers in selected owner view.");
- busy=true;stopRequested=false;refreshTargetCount=ss.length;quotes=[];
+ if(busy||singleRefreshing){status("Another quote refresh is in progress.");return;}
+ if(!ss.length){status("No eligible USD stock / ETF tickers in selected owner view.");return;}
+ busy=true;stopRequested=false;refreshTargetCount=ss.length;quotes=[];const started=performance.now();
  el("fh-refresh").disabled=true;el("fh-stop").disabled=false;el("fh-apply").disabled=true;
  try{
   for(let i=0;i<ss.length&&!stopRequested;i+=20){
@@ -208,11 +208,12 @@ async function refreshPortfolioPrices(ss){
   }
   const accepted=quotes.filter(q=>q.ok&&storeMarketQuote(q.symbol,q)).length;
   if(accepted){await save();document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{fullRefresh:true}}))}
-  showQuotePreview();status(accepted+" prices updated · "+quotes.filter(q=>q.ok&&q.source==="Charles Schwab").length+" Schwab · "+quotes.filter(q=>q.ok&&q.source!=="Charles Schwab").length+" fallback · "+quotes.filter(q=>!q.ok).length+" unavailable. Broker snapshots unchanged.");toast(accepted+" market prices updated.");
+  showQuotePreview();status(accepted+" prices updated · "+quotes.filter(q=>q.ok&&q.source==="Charles Schwab").length+" Schwab · "+quotes.filter(q=>q.ok&&q.source!=="Charles Schwab").length+" fallback · "+quotes.filter(q=>!q.ok).length+" unavailable · "+((performance.now()-started)/1000).toFixed(1)+"s · "+new Date().toLocaleTimeString()+". Broker snapshots unchanged.");toast(accepted+" market prices updated.");
  }catch(e){status("Refresh failed: "+e.message);toast(e.message)}finally{busy=false;el("fh-refresh").disabled=false;el("fh-stop").disabled=true}
 }
 el("fh-refresh").onclick=()=>{const max=el("fh-max").value;void refreshPortfolioPrices(max==="all"?symbols():symbols().slice(0,Number(max)))};
 window.marketPortfolioRefreshPrices=()=>refreshPortfolioPrices(symbols());
+window.marketSchwabBatch=schwabBatch;
 el("fh-apply").onclick=async()=>{
  const selected=quotes.filter(q=>q.ok&&[...document.querySelectorAll("#fh-table [data-sym]")].some(e=>e.dataset.sym===q.symbol&&e.checked));
  if(!selected.length)return alert("Select a quote to apply.");
