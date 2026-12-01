@@ -94,15 +94,15 @@ route("schwabQuotes","GET","quotes",async req=>{
  const input=req.query.get("symbols")||"AAPL,SPY,VAW,SCHD";
  const symbols=[...new Set(input.split(",").map(x=>x.trim().toUpperCase()))];
  if(!symbols.length||symbols.length>20||symbols.some(x=>! /^(?:[A-Z$][A-Z0-9.$/-]{0,15})$/.test(x)))throw error(400,"Provide 1–20 valid comma-separated symbols.");
- const query=new URLSearchParams({symbols:symbols.join(","),fields:"quote,reference,regular",indicative:"false"});
+ const query=new URLSearchParams({symbols:symbols.join(","),fields:req.query.get("fundamentals")==="true"?"quote,reference,regular,fundamental":"quote,reference,regular",indicative:"false"});
  const data=await provider("/marketdata/v1/quotes?"+query.toString());
  if(!data||typeof data!=="object"||Array.isArray(data))throw error(502,"Unexpected Schwab quote response.");
  const quotes=symbols.map(symbol=>{
   const v=data[symbol];if(!v||!v.quote)return {symbol,available:false};
-  const q=v.quote,r=v.regular||{},ref=v.reference||{};
+  const q=v.quote,r=v.regular||{},ref=v.reference||{},f=v.fundamental||{};
   const n=x=>typeof x==="number"&&Number.isFinite(x)?x:null;
   const time=x=>Number.isFinite(x)&&x>0&&x<8640000000000000?new Date(x).toISOString():null;
-  return {symbol,available:true,description:ref.description||null,assetType:v.assetMainType||null,exchange:ref.exchangeName||ref.exchange||null,realtime:typeof v.realtime==="boolean"?v.realtime:null,lastPrice:n(q.lastPrice),previousClose:n(q.closePrice),bid:n(q.bidPrice),ask:n(q.askPrice),netChange:n(q.netChange),netPercentChange:n(q.netPercentChange),tradeTime:time(q.tradeTime),quoteTime:time(q.quoteTime),regularMarketLastPrice:n(r.regularMarketLastPrice),regularMarketTradeTime:time(r.regularMarketTradeTime),totalVolume:n(q.totalVolume)};
+  return {symbol,available:true,description:ref.description||null,assetType:v.assetMainType||null,exchange:ref.exchangeName||ref.exchange||null,realtime:typeof v.realtime==="boolean"?v.realtime:null,lastPrice:n(q.lastPrice),previousClose:n(q.closePrice),bid:n(q.bidPrice),ask:n(q.askPrice),netChange:n(q.netChange),netPercentChange:n(q.netPercentChange),tradeTime:time(q.tradeTime),quoteTime:time(q.quoteTime),regularMarketLastPrice:n(r.regularMarketLastPrice),regularMarketTradeTime:time(r.regularMarketTradeTime),totalVolume:n(q.totalVolume),week52High:n(q["52WeekHigh"]),week52Low:n(q["52WeekLow"]),annualDividend:n(f.divAmount),dividendYieldPct:n(f.divYield)};
  });
  return json(200,{source:"Charles Schwab Market Data",retrievedAt:new Date().toISOString(),quotes});
 });
