@@ -7,7 +7,7 @@ const tab=document.createElement("button");tab.textContent="Schwab Connected";ta
 const section=document.createElement("section");section.id="schwab-connected";section.className="tab";
 section.innerHTML='<div class="card"><h2>Charles Schwab · Direct API</h2><p>Read-only account and position snapshots through the Microsoft-authenticated Azure gateway. No orders are placed.</p><div class="actions"><button class="btn" id="schwab-refresh">Refresh Schwab</button><button class="btn secondary" id="schwab-check">Check connection</button><button class="btn secondary" id="schwab-login">Microsoft sign-in</button><button class="btn secondary" id="schwab-view">Secure viewer / reauthorize</button></div><p id="schwab-message" role="status" class="muted">First import requires review. Known accounts refresh automatically; new accounts require mapping.</p><div id="schwab-details"></div><div id="schwab-review"></div><details><summary>Fallback: transfer snapshot manually</summary><p>Open the secure viewer, retrieve accounts and positions, copy the JSON output here and review it. This contains private financial data.</p><textarea id="schwab-paste" rows="4"></textarea><button class="btn secondary" id="schwab-paste-review">Review JSON</button></details></div>';
 nav.append(tab);main.append(section);
-const el=id=>document.getElementById(id),msg=s=>el("schwab-message").textContent=s;
+const el=id=>document.getElementById(id),msg=s=>{el("schwab-message").textContent=s;const d=el("dashboardSchwabStatus");if(d)d.textContent=s};
 tab.onclick=()=>{document.querySelectorAll(".tab").forEach(s=>s.classList.toggle("show",s===section));document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b===tab))};
 const connected=a=>a.connected?.provider==="schwab";
 const manual=a=>!a.connected&&/schwab/i.test(a.broker||"");
@@ -107,6 +107,7 @@ async function apply(automatic=false){
  }catch(e){msg(e.message+" No snapshot applied.")}finally{busy=false}
 }
 el("schwab-refresh").onclick=async()=>{if(busy)return;busy=true;staged=null;el("schwab-review").replaceChildren();msg("Retrieving Schwab accounts...");try{await review(await get("accounts"),true)}catch(e){msg(e.message+(e instanceof TypeError?" Use secure viewer / manual transfer if browser access is blocked.":""))}finally{busy=false}};
+window.marketRefreshSchwab=async()=>{await el("schwab-refresh").onclick();if(staged){tab.click();msg("Review required before applying Schwab snapshot.");}};
 el("schwab-check").onclick=async()=>{try{const d=await get("status");msg(d.connected?"Connected · estimated reauthorization "+(d.estimatedReauthorizeAt?new Date(d.estimatedReauthorizeAt).toLocaleString():"unknown"):"Not connected. Open secure viewer.")}catch(e){msg(e.message)}};
 el("schwab-login").onclick=()=>window.open(origin+"/.auth/login/aad","_blank","noopener,noreferrer");
 el("schwab-view").onclick=()=>window.open(origin+"/api/schwab/view","_blank","noopener,noreferrer");
