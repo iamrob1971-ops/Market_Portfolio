@@ -76,7 +76,18 @@ async function fetchSpot(onlyId){
     const price=Number(q.price),asof=q.updatedAt;
     if(!(price>0)||!Number.isFinite(Date.parse(asof))||q.symbol!==id||q.currency!=="USD")throw Error("Invalid spot quote or timestamp");
     if(!state.spotSummary||typeof state.spotSummary!=="object")state.spotSummary={};
-    state.spotSummary[id]={price,asof,source:"Gold-API",description:"Spot ("+id+"/USD) · Gold-API",change:null,changePct:null};
+    const day=new Date(asof).toISOString().slice(0,10);
+    const old=state.spotSummary[id];
+    let ref=old?.reference?.quoteDay===day&&old.reference.symbol===id&&old.reference.currency==="USD"&&Number(old.reference.previousClose)>0?old.reference:null;
+    if(!ref)try{
+     const response=await fetch("https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net/api/metals/previous-close?symbol="+id+"&day="+day,{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(16000)});
+     if(!response.ok)throw Error("reference HTTP "+response.status);
+     const result=await response.json();
+     if(result.symbol!==id||result.quoteDay!==day||result.currency!=="USD"||!(Number(result.previousClose)>0)||result.source!=="Gold-API OHLC")throw Error("invalid historical reference");
+     ref=result;
+    }catch(e){errors.push(id+" daily change: "+String(e.message||e));}
+    const close=ref?Number(ref.previousClose):null;
+    state.spotSummary[id]={price,asof,source:"Gold-API",description:"Spot ("+id+"/USD) · Gold-API"+(ref?" · change vs prior UTC-day reference":""),reference:ref,previousClose:close,change:close===null?null:price-close,changePct:close===null?null:100*(price-close)/close};
     successes++;
    }catch(e){errors.push(id+": "+String(e.message||e))}
   }
