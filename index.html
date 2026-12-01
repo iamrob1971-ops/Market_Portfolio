@@ -184,13 +184,13 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 <style>
 .holdings-sort{border:0;background:transparent;color:inherit;font:inherit;font-weight:inherit;cursor:pointer;text-align:left;white-space:nowrap;padding:2px 4px;}
 #accountBreakdown .tablewrap{overflow-x:auto;max-width:100%}
-#accountBreakdown table{width:100%;min-width:440px;table-layout:fixed;white-space:normal}
+#accountBreakdown table{width:100%;min-width:570px;table-layout:fixed;white-space:normal}
 #accountBreakdown th,#accountBreakdown td{vertical-align:top;padding:9px 6px}
-#accountBreakdown th:first-child,#accountBreakdown td:first-child{width:48%;overflow-wrap:break-word;word-break:normal;padding-right:12px}
-#accountBreakdown th:nth-child(2),#accountBreakdown td:nth-child(2){width:26%;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-#accountBreakdown th:nth-child(3),#accountBreakdown td:nth-child(3){width:26%;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-#accountBreakdown td:nth-child(n+2){font-size:13px}
-@media(max-width:600px){#accountBreakdown table{min-width:435px}}
+#accountBreakdown th:first-child,#accountBreakdown td:first-child{width:34%;overflow-wrap:break-word;word-break:normal;padding-right:10px}
+#accountBreakdown th:nth-child(2),#accountBreakdown td:nth-child(2){width:21%;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#accountBreakdown th:nth-child(3),#accountBreakdown td:nth-child(3){width:21%;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#accountBreakdown th:nth-child(4),#accountBreakdown td:nth-child(4){width:24%;text-align:right;font-variant-numeric:tabular-nums}#accountBreakdown td:nth-child(4) small{display:block}#accountBreakdown td:nth-child(n+2){font-size:13px}
+@media(max-width:600px){#accountBreakdown table{min-width:570px}}
 .holdings-config{border:1px solid #dbe3ec;background:#f8fafc;padding:14px;margin:12px 0;border-radius:10px}
 .holdings-column-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 16px}
 .holdings-column-grid label{font-size:13px;margin:3px 0;display:flex;align-items:center;gap:8px}
@@ -486,15 +486,26 @@ function renderHoldingTable(rows){
   return '<tr data-holding-id="'+esc(h.id)+'">'+holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([key])=>td(cell[key])).join("")+'</tr>';
  }));
 }
+function coveredDailyChange(rows){
+ const eligible=rows.filter(h=>h.kind!=="money"&&(!h.currency||h.currency==="USD")&&Number(h.quantity)>0);
+ const covered=eligible.filter(h=>effectivePrice(h)!=null&&Number(usableMarketQuote(h)?.previousClose??h.previousClose)>0);
+ const change=covered.reduce((sum,h)=>sum+(effectivePrice(h)-Number(usableMarketQuote(h)?.previousClose??h.previousClose))*Number(h.quantity),0);
+ const base=covered.reduce((sum,h)=>sum+Number(usableMarketQuote(h)?.previousClose??h.previousClose)*Number(h.quantity),0);
+ return {change,base,count:covered.length,eligible:eligible.length};
+}
+function dailyChangeMarkup(rows){
+ const d=coveredDailyChange(rows);
+ if(!d.count)return "—";
+ const tone=d.change>0?"positive":d.change<0?"negative":"";
+ const partial=d.count<d.eligible;
+ return '<span class="'+tone+'" title="'+d.count+' of '+d.eligible+' eligible holdings covered">'+(d.change>0?"+":"")+money(d.change)+' <small style="font-size:11px;white-space:nowrap">('+(d.change>0?"+":"")+pct(d.change/d.base*100)+')'+(partial?' *':'')+'</small></span>';
+}
 function renderDashboardValue(){
  const acc=accounts().filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
  const ids=new Set(acc.map(a=>a.id)),hs=state.holdings.filter(h=>ids.has(h.accountId)),t=totals(acc);
  const broker=acc[0]?.broker||dashboardBroker;
  $("dashboardValueScope").textContent=dashboardBroker?"ESTIMATED PORTFOLIO VALUE · "+broker.toUpperCase():"ESTIMATED PORTFOLIO VALUE";
-   const dayRows=hs.filter(h=>h.kind!=="money"&&effectivePrice(h)!=null&&Number(usableMarketQuote(h)?.previousClose??h.previousClose)>0&&Number(h.quantity)>0);
- const dayChange=dayRows.reduce((sum,h)=>sum+(effectivePrice(h)-Number(usableMarketQuote(h)?.previousClose??h.previousClose))*h.quantity,0);
- const dayBase=dayRows.reduce((sum,h)=>sum+Number(usableMarketQuote(h)?.previousClose??h.previousClose)*h.quantity,0);
- const dailySummary=dayRows.length?'<span class="'+(dayChange>=0?"positive":"negative")+'">'+money(dayChange)+' ('+pct(dayBase?dayChange/dayBase*100:0)+')</span>':'—';
+ const dailySummary=dailyChangeMarkup(hs);
  const estimate=marketEstimate(acc);
  const estimatedPnl=hs.filter(h=>estimatedProfit(h)!=null).reduce((sum,h)=>sum+estimatedProfit(h),0);const incompletePnl=hs.some(h=>h.brokerPriceMissing&&estimatedProfit(h)==null);
  const estimateChange=estimate.estimated-t.total,coverage=estimate.eligible?100*estimate.covered/estimate.eligible:0;
@@ -527,7 +538,7 @@ function render(){
  $("dashboardPrivacyToggle").setAttribute("aria-pressed",String(!!state.dashboardPrivacyHidden));
  $("dashboardThemeLabel").textContent=state.dashboardTheme==="dark"?"Light mode":"Dark mode";
  $("marketOverview").innerHTML=state.market.length?state.market.slice(0,12).map(x=>'<div class="market"><small>'+esc(x.symbol)+'</small><strong>'+num(x.value)+' '+esc(x.units)+'</strong><small class="'+(x.change>=0?"positive":"negative")+'">'+(x.change>=0?"+":"")+pct(x.change)+'</small><small>Manual · '+esc(x.updated.slice(0,10))+'</small></div>').join(""):"";
- $("accountBreakdown").innerHTML=table(["Account","Last Reported","Estimated"],acc.map(a=>'<tr>'+td(esc(label(a)))+td(money(totals([a]).total),"num")+td(money(marketEstimate([a]).estimated),"num")+'</tr>'));
+ $("accountBreakdown").innerHTML=table(["Account","Last Reported","Estimated","Day Change"],acc.map(a=>'<tr>'+td(esc(label(a)))+td(state.dashboardPrivacyHidden?"****":money(totals([a]).total),"num")+td(state.dashboardPrivacyHidden?"****":money(marketEstimate([a]).estimated),"num")+td(state.dashboardPrivacyHidden?"****":dailyChangeMarkup(hs.filter(h=>h.accountId===a.id)),"num")+'</tr>'))+'<small class="muted">Day change uses covered positions with a valid previous close; * partial coverage. — unavailable.</small>';
  const other=state.owners.filter(x=>!x.primary);$("managedSummary").innerHTML=other.map(x=>{let ta=totals(state.accounts.filter(a=>a.ownerId===x.id));return '<div class="row" style="border-bottom:1px solid #edf1f6;padding:9px"><span>'+esc(x.name)+'</span><strong>'+money(ta.total)+'</strong></div>'}).join("")||'<div class="empty">No managed owner groups.</div>';
  $("snapshots").innerHTML=table(["Captured","Month / Type","Last Reported","Estimated","P&L"],state.snapshots.filter(x=>x.filter===filter).slice(-12).reverse().map(x=>'<tr>'+td(esc(new Date(x.capturedAt||x.date).toLocaleDateString()))+td(esc(x.type==="monthly"?(x.monthKey||"Monthly"):x.type||"Manual"))+td(money(x.reportedValue??x.total))+td(x.estimatedValue==null?"—":money(x.estimatedValue))+td(money(x.estimatedPnl??x.pnl))+'</tr>'));
  const connectedChecks=acc.filter(a=>["snaptrade","schwab"].includes(a.connected?.provider)).map(a=>{
