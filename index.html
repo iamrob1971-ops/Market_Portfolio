@@ -24,7 +24,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboard .dash-ticker{background:var(--dash-card);border:1px solid var(--dash-border);border-radius:11px;padding:11px 12px;min-width:0}
 #dashboard .dash-ticker-name{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--dash-sub);white-space:nowrap}
 #dashboard .dash-ticker-value{display:block;font-size:17px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#dashboard .dash-ticker-move{display:block;font-size:12px;white-space:nowrap}
+#dashboard .dash-ticker-move{display:block;font-size:12px;white-space:normal;font-variant-numeric:tabular-nums;line-height:1.35}
 #dashboard .dash-ticker-time{display:block;font-size:10px;color:var(--dash-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #dashboard .positive{color:var(--dash-positive)}#dashboard .negative{color:var(--dash-negative)}
 #dashboard .dashboard-hero{display:grid;grid-template-columns:minmax(280px,1.1fr) minmax(360px,1.5fr);gap:18px;background:var(--dash-card);border:1px solid var(--dash-border);border-radius:15px;padding:24px;margin-bottom:15px}
@@ -390,7 +390,11 @@ function renderDashboardMarketStrip(){
   const pctValue=x?.changePct!=null?Number(x.changePct):hasChange&&valid&&Number(x.price)!==change?100*change/(Number(x.price)-change):null;
   const hasPct=pctValue!==null&&Number.isFinite(pctValue);
   const shown=valid?(item.points?Number(x.price).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}):money(x.price)):"—";
-  const changeHTML=hasPct?'<span class="'+(pctValue>=0?"positive":"negative")+'">'+(pctValue>=0?"+":"")+pct(pctValue)+'</span>':'<span class="muted">No daily change</span>';
+  const deltaText=hasChange?(change>0?"+":change<0?"−":"")+(item.points?Math.abs(change).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})+" pts":money(Math.abs(change))):null;
+  const percentText=hasPct?(pctValue>0?"+":pctValue<0?"−":"")+pct(Math.abs(pctValue)):null;
+  const moveText=deltaText&&percentText?deltaText+" ("+percentText+")":deltaText||percentText;
+  const direction=hasChange?change:pctValue;
+  const changeHTML=moveText?'<span class="'+(direction>0?"positive":direction<0?"negative":"")+'">'+esc(moveText)+'</span>':'<span class="muted">No daily change</span>';
   return '<div class="dash-ticker" title="'+esc(x?.reference?.convention?x.source+" · "+x.reference.convention+" · Reference "+money(x.reference.previousClose):x?.description||x?.source||"Saved market observation")+'"><span class="dash-ticker-name">'+esc(item.label)+'</span><button type="button" class="dash-refresh" data-refresh-market="'+esc(item.id)+'" title="Refresh '+esc(item.label)+'" aria-label="Refresh '+esc(item.label)+'">↻</button><strong class="dash-ticker-value">'+shown+'</strong><span class="dash-ticker-move">'+changeHTML+'</span><span class="dash-ticker-time">'+esc(dateText(x?.asof||x?.fetchedAt))+'</span></div>';
  }).join("");
 }
