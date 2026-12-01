@@ -50,28 +50,54 @@ function normalizeBalances(b) {
     asOf: clean(b.data_freshness?.as_of)
   };
 }
-async function preview() {
+const brokerLabel = b => clean(b?.display_name || b?.name || b?.slug);
+const normalizeSlug = s => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+function brokerKey(b) {
+  const slug = normalizeSlug(b?.slug);
+  if (slug === "FIDELITY") return "fidelity";
+  if (["IBKR","IBKRFLEX","INTERACTIVEBROKERS","INTERACTIVEBROKERSFLEX"].includes(slug)) return "ibkr";
+  if (["USBANK","USBANCORP","USBANCORPADVISORS","USBANCORPINVESTMENTS"].includes(slug)) return "usbank";
+  return null;
+}
+const brokerNames = { fidelity: "Fidelity", ibkr: "Interactive Brokers", usbank: "U.S. Bank" };
+function snapClient() {
   const keys = ["SNAPTRADE_CLIENT_ID", "SNAPTRADE_CONSUMER_KEY", "SNAPTRADE_USER_ID", "SNAPTRADE_USER_SECRET"];
-  if (keys.some(k => !process.env[k] || process.env[k].startsWith("@Microsoft.KeyVault("))) {
-    return reply(503, { error: "One or more SnapTrade Key Vault references are unavailable." });
+  if (keys.some(k => !process.env[k] || process.env[k].startsWith("@Microsoft.KeyVault("))) return null;
+  const api = new Snaptrade({auth: SnaptradeAuth.commercialApiKey({
+    clientId: process.env.SNAPTRADE_CLIENT_ID, consumerKey: process.env.SNAPTRADE_CONSUMER_KEY
+  })});
+  return { api, userId: process.env.SNAPTRADE_USER_ID, userSecret: process.env.SNAPTRADE_USER_SECRET };
+}
+async function inventory(client) {
+  const {api,userId,userSecret}=client;
+  const [list,auths]=await Promise.all([
+    api.accountInformation.listAllUserAccounts({userId,userSecret}),
+    api.connections.listBrokerageAuthorizations({userId,userSecret})
+  ]);
+  if (!Array.isArray(list.data?.results) || !Array.isArray(auths.data)) throw Error("Unexpected provider inventory schema");
+  const all=list.data.results;
+  const connections=auths.data;
+  const byId=new Map(connections.map(c=>[c.id,c]));
+  function match(a) {
+    const c=byId.get(a.connection_id);
+    if (!c || !c.brokerage || (a.institution_id && c.brokerage.id && a.institution_id!==c.brokerage.id)) return null;
+    return c;
   }
-  const api = new Snaptrade({
-    auth: SnaptradeAuth.commercialApiKey({
-      clientId: process.env.SNAPTRADE_CLIENT_ID,
-      consumerKey: process.env.SNAPTRADE_CONSUMER_KEY
-    })
-  });
-  const userId = process.env.SNAPTRADE_USER_ID;
-  const userSecret = process.env.SNAPTRADE_USER_SECRET;
-  const list = await api.accountInformation.listAllUserAccounts({ userId, userSecret });
-  const all = Array.isArray(list.data?.results) ? list.data.results : [];
-  // /accounts/all does not supply an institution name; show all investment accounts
-  // for this one-user Fidelity test connection. Verify identities before wider brokerage use.
-  const fidelity = all.filter(a => a.kind === "investment");
-  const accounts = await Promise.all(fidelity.map(async a => {
+  return {all,connections,match};
+}
+async function preview(key="fidelity") {
+  const client=snapClient();
+  if (!client) return fail(503,"One or more SnapTrade Key Vault references are unavailable.");
+  const {api,userId,userSecret}=client;
+  const {all,connections,match}=await inventory(client);
+  const unknown=all.filter(a=>a.kind==="investment"&&!match(a));
+  if (unknown.length) return fail(409,"One or more investment accounts could not be matched to an institution. No snapshot returned.");
+  const selected=all.filter(a=>a.kind==="investment"&&brokerKey(match(a)?.brokerage)===key);
+  if (connections.some(c=>brokerKey(c.brokerage)===key&&c.disabled)) return fail(409,"A connection for this brokerage is disabled. Reconnect before refreshing.");
+  const accounts = await Promise.all(selected.map(async a => {
     const result = {
       id: clean(a.id), name: clean(a.display_name || a.name), accountType: clean(a.raw_type || a.type),
-      institutionId: clean(a.institution_id), maskedAccountNumber: clean(a.masked_account_number),
+      institutionId: clean(a.institution_id), brokerageSlug: clean(match(a)?.brokerage?.slug), connectionId: clean(a.connection_id), maskedAccountNumber: clean(a.masked_account_number),
       reportedNetValue: a.net_value || null, balances: null, positions: [], positionsAsOf: null, errors: []
     };
     const [balances, positions] = await Promise.allSettled([
@@ -87,10 +113,10 @@ async function preview() {
     return result;
   }));
   return reply(200, {
-    source: "SnapTrade Commercial Test / Fidelity",
+    source: "SnapTrade Commercial Test / " + brokerNames[key],
     retrievedAt: new Date().toISOString(),
     providerDataMayBeCached: true,
-    allAccountCount: all.length, investmentAccountCount: fidelity.length,
+    allAccountCount: all.length, investmentAccountCount: selected.length,
     note: "Broker-reported net equity is authoritative; do not add cash twice to cash-equivalent holdings. Null margin loan is unknown, not proof of a loan.",
     accounts
   });
@@ -108,6 +134,57 @@ app.http("fidelityPreview", {
     }
   }
 });
+// Diagnostics and connection management never import or mutate portfolio records.
+function protectedRoute(name,method,route,fn) {
+  app.http(name,{methods:[method],authLevel:"anonymous",route,handler:async(req,ctx)=>{
+    const denied=authorize(req);
+    if(denied)return fail(denied.status,denied.error);
+    const client=snapClient();
+    if(!client)return fail(503,"SnapTrade settings unavailable.");
+    try{return await fn(req,client);}
+    catch(_){ctx.error(name+" provider request failed (sanitized)");return fail(502,"SnapTrade request failed. Check connection and gateway settings.");}
+  }});
+}
+protectedRoute("snaptradeConnections","GET","brokerage/connections",async(req,client)=>{
+  const {all,connections,match}=await inventory(client);
+  return reply(200,{retrievedAt:new Date().toISOString(),connectionCount:connections.length,
+    unmatchedInvestmentAccounts:all.filter(a=>a.kind==="investment"&&!match(a)).length,
+    connections:connections.map(c=>({brokerage:brokerLabel(c.brokerage),slug:clean(c.brokerage?.slug),brokerKey:brokerKey(c.brokerage),
+      disabled:c.disabled===true,type:clean(c.type),investmentAccountCount:all.filter(a=>a.kind==="investment"&&match(a)?.id===c.id).length}))});
+});
+protectedRoute("snaptradeConnect","POST","brokerage/connect",async(req,client)=>{
+  // Same-origin only; no arbitrary redirect or trading permission.
+  const origin=req.headers.get("origin");
+  if(origin!=="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net")return fail(403,"Open the secure Azure brokerage manager to connect.");
+  const {api,userId,userSecret}=client;
+  const response=await api.authentication.loginSnapTradeUser({userId,userSecret,connectionType:"read"});
+  const url=new URL(response.data?.redirectURI);
+  if(url.protocol!=="https:"||url.hostname!=="app.snaptrade.com"||url.username||url.password||url.port)throw Error("Unexpected portal URL");
+  return reply(200,{url:url.href});
+});
+protectedRoute("snaptradeBrokerPreview","GET","brokerage/preview/{broker}",async(req)=>{
+  const key=req.params.broker;
+  if(!["ibkr","usbank"].includes(key))return fail(400,"Choose ibkr or usbank.");
+  return preview(key);
+});
+const managerPage=String.raw`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Brokerage Connections</title><style>body{font:16px system-ui;background:#f4f7fb;color:#16283e;margin:28px;max-width:1100px}button{padding:10px;margin:5px;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:18px;border:1px solid #dce4ef}a{color:#2357c6}</style><h1>Brokerage Connections — secure diagnostics</h1><p>Read-only test environment. Review Fidelity first. New previews do not change the portfolio. Do not share account data or portal links.</p><button id="status">Check connections</button><button id="connect">Connect a brokerage</button><button id="usb">Preview U.S. Bank</button><button id="ib">Preview Interactive Brokers</button><p><a href="/api/brokerage/fidelity">Existing Fidelity viewer</a></p><p id="message" role="status"></p><pre id="output"></pre><script>
+"use strict";
+const msg=document.getElementById("message"),out=document.getElementById("output");
+async function load(path,method="GET"){
+ const r=await fetch(path,{method,credentials:"same-origin",headers:{"Accept":"application/json"}});
+ const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d;
+}
+async function show(path){out.textContent="";msg.textContent="Retrieving...";try{const d=await load(path);out.textContent=JSON.stringify(d,null,2);msg.textContent="Retrieved. No portfolio changes."}catch(e){msg.textContent=e.message}}
+document.getElementById("status").onclick=()=>show("/api/brokerage/connections");
+document.getElementById("usb").onclick=()=>show("/api/brokerage/preview/usbank");
+document.getElementById("ib").onclick=()=>show("/api/brokerage/preview/ibkr");
+document.getElementById("connect").onclick=async()=>{if(!confirm("Create a read-only SnapTrade connection?"))return;out.textContent="";msg.textContent="Generating portal...";try{const d=await load("/api/brokerage/connect","POST");location.assign(d.url)}catch(e){msg.textContent=e.message}};
+</script></html>`;
+app.http("snaptradeManager",{methods:["GET"],authLevel:"anonymous",route:"brokerage/manage",handler:async req=>{
+  const denied=authorize(req);
+  if(denied)return fail(denied.status,denied.error);
+  return {status:200,headers:{...noStore,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"},body:managerPage};
+}});
 const page = String.raw`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fidelity  -  Connected Preview</title><style>body{font:15px system-ui;background:#f4f7fb;color:#16283e;margin:0}main{max-width:1200px;margin:auto;padding:22px}h1{font-size:25px}button{background:#2457bb;color:white;border:0;border-radius:8px;padding:11px 17px;cursor:pointer}button:disabled{opacity:.6}section{background:white;border:1px solid #dce4ef;border-radius:12px;padding:18px;margin:14px 0}.muted{color:#62758b}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{border-bottom:1px solid #e8eef5;text-align:left;padding:9px}td.num{text-align:right}th{font-size:12px;color:#64748b}strong{font-weight:700}</style><main><h1>Fidelity  -  Connected Preview</h1><p class="muted">Read-only SnapTrade Commercial Test data. When opened from Market Portfolio, use Send to Market Portfolio after reviewing the connected Fidelity accounts. The receiver confirms replacement before updating IndexedDB. Account data may be cached; confirm all accounts are Fidelity.</p><button id="load">Retrieve Fidelity preview</button> <button id="send" disabled>Send to Market Portfolio</button> <button id="copy" disabled>Copy for dashboard</button> <span id="message" role="status"></span><div id="results"></div></main><script>
 "use strict";
 const root=document.getElementById("results"),msg=document.getElementById("message"),btn=document.getElementById("load"),send=document.getElementById("send"),copy=document.getElementById("copy");
