@@ -218,7 +218,7 @@ let watchlistRefreshing=false;
 window.marketRefreshWatchlistQuotes=async input=>{
  if(watchlistRefreshing||busy||singleRefreshing)return {message:"Another quote refresh is running."};
  const targets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}$/.test(s)).slice(0,20);
- watchlistRefreshing=true;let good=0,details=0,failed=0;
+ watchlistRefreshing=true;let good=0,details=0,failed=0,schwabError=null;const missing=[];
  try{
   for(let i=0;i<targets.length;i+=20){
    const chunk=targets.slice(i,i+20);
@@ -228,18 +228,19 @@ window.marketRefreshWatchlistQuotes=async input=>{
     if(!r.ok)throw Error("Schwab HTTP "+r.status);
     const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Unexpected quote response");
     raw=d.quotes;
-   }catch(_){}
+   }catch(e){schwabError=String(e.message||e);}
    for(const symbol of chunk){
-    const v=raw.find(q=>q.symbol===symbol&&q.available&&["EQUITY","ETF"].includes(q.assetType));
+    const v=raw.find(q=>String(q.symbol||"").toUpperCase()===symbol&&q.available&&["EQUITY","ETF","CLOSED_END_FUND","MUTUAL_FUND"].includes(q.assetType));
     if(v){
      const positive=x=>typeof x==="number"&&Number.isFinite(x)&&x>0?x:null;
      const low=positive(v.week52Low),high=positive(v.week52High),annual=positive(v.annualDividend),yieldPct=positive(v.dividendYieldPct);
      if((low!==null&&high!==null&&high>=low)||annual!==null||yieldPct!==null){
       state.watchlistFundamentals??={};
       const old=state.watchlistFundamentals[symbol]||{};
-      state.watchlistFundamentals[symbol]={...old,...(low!==null&&high!==null&&high>=low?{week52Low:low,week52High:high}:{}),annualDividend:annual,dividendYieldPct:yieldPct,asof:new Date().toISOString(),source:"Charles Schwab"};details++;
+      state.watchlistFundamentals[symbol]={...old,...(low!==null&&high!==null&&high>=low?{week52Low:low,week52High:high}:{}),...(annual!==null?{annualDividend:annual}:{}),...(yieldPct!==null?{dividendYieldPct:yieldPct}:{}),asof:new Date().toISOString(),source:"Charles Schwab"};details++;
      }
     }
+    if(!v||!(Number(v.week52Low)>0&&Number(v.week52High)>=Number(v.week52Low))||!(Number(v.annualDividend)>0||Number(v.dividendYieldPct)>0))missing.push(symbol);
     let q=v?{price:v.lastPrice,previousClose:v.previousClose,asof:v.tradeTime,source:"Charles Schwab",quoteTime:v.quoteTime,realtime:v.realtime}:null;
     const valid=q=>q&&Number(q.price)>0&&Number.isFinite(Date.parse(q.asof))&&Date.now()-Date.parse(q.asof)<=86400000&&Date.now()-Date.parse(q.asof)>=-300000;
     if(!valid(q)){try{q=await fallbackQuote(symbol)}catch(_){q=null}}
@@ -247,7 +248,7 @@ window.marketRefreshWatchlistQuotes=async input=>{
    }
   }
   if(good||details){await save();document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{watchlist:true}}))}
-  return {message:good+" quotes available · "+details+" fundamentals returned · "+failed+" quotes unavailable."+(details<targets.length?" Some fundamentals unavailable.":"")};
+  return {message:good+" quotes available · "+details+" fundamentals returned · "+failed+" quotes unavailable."+(schwabError?" Schwab fundamentals request: "+schwabError+".":"")+(missing.length?" Missing range or dividend data: "+missing.join(", ")+".":"")};
  }finally{watchlistRefreshing=false}
 };
 const indexMap={"^GSPC":"$SPX","^DJI":"$DJI","^IXIC":"$COMPX"};
