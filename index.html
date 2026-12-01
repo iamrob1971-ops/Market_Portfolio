@@ -123,18 +123,18 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 @media(max-width:700px){.holding-account-label{width:210px;max-width:210px}}
 </style></head><body>
 <header><div><h1>◈ Market Portfolio</h1><small>Local-first investment dashboard · Connected + manual</small></div><div class="row"><select class="top-select" id="ownerFilter" aria-label="Portfolio view"></select><button class="btn secondary" id="recalculate">↻ Recalculate</button></div></header>
-<main><div class="note">Portfolio records stay in this browser. Connected Fidelity and Schwab accounts use secured snapshots through Azure; other accounts may be manual. Broker-reported equity is used for connected account totals. Market quotes are maintained separately. Never enter brokerage credentials here.</div>
+<main><div class="note">Portfolio records stay in this browser. Connected brokerage accounts use secured snapshots through Azure; other accounts may be manual. Broker-reported equity is used for connected account totals. Market quotes are maintained separately. Never enter brokerage credentials here.</div>
 <nav><button data-tab="dashboard" class="active">Dashboard</button><button data-tab="accounts">Accounts & Owners</button><button data-tab="holdings">Holdings</button><button data-tab="transactions">Transactions</button><button data-tab="income">Dividends</button><button data-tab="baskets">Baskets</button><button data-tab="market">Market Indicators</button><button data-tab="data">Import & Backup</button></nav>
 <section id="dashboard" class="tab show">
  <div class="dashboard-topline">
   <div><span class="dashboard-eyebrow">PORTFOLIO OVERVIEW</span><h2 class="dashboard-heading">Your investments at a glance</h2></div>
-  <div class="dashboard-top-actions"><button type="button" class="dashboard-icon-btn" id="dashboardRefreshPrices">↻ Refresh prices</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshAll">↻ Refresh all</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshFidelity">↻ Fidelity</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshSchwab">↻ Schwab</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshAccounts">Brokerage connections</button>
+  <div class="dashboard-top-actions"><button type="button" class="dashboard-icon-btn" id="dashboardRefreshPrices">↻ Refresh prices</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshAll">↻ Refresh all</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshFidelity">↻ Fidelity</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshSchwab">↻ Schwab</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshUSBank">↻ U.S. Bank</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshIBKR">↻ IBKR (preview)</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshAccounts">Brokerage connections</button>
    <button type="button" class="dashboard-icon-btn" id="dashboardRefreshIndexes">↻ Market indices</button><button type="button" id="dashboardResearchToggle" class="dashboard-icon-btn" aria-controls="dashboardResearchPanel" aria-expanded="false">⌕ Research ticker</button>
    <button type="button" id="dashboardThemeToggle" class="dashboard-icon-btn" aria-label="Switch dashboard color theme" title="Switch dashboard color theme">◐ <span id="dashboardThemeLabel">Dark mode</span></button>
    <div id="monthlyCheckpointBanner" class="monthly-checkpoint"></div>
   </div>
  </div>
- <div style="display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 12px;font-size:12px" role="status"><span id="dashboardPriceStatus">Prices: ready</span><span id="dashboardFidelityStatus">Fidelity: ready</span><span id="dashboardSchwabStatus">Schwab: ready</span><span id="dashboardIndexStatus">Indexes: ready</span></div><div id="dashboardResearchPanel" class="dashboard-research-panel hidden"></div>
+ <div style="display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 12px;font-size:12px" role="status"><span id="dashboardPriceStatus">Prices: ready</span><span id="dashboardFidelityStatus">Fidelity: ready</span><span id="dashboardSchwabStatus">Schwab: ready</span><span id="dashboardUSBankStatus">U.S. Bank: ready</span><span id="dashboardIBKRStatus">IBKR: preview only</span><span id="dashboardIndexStatus">Indexes: ready</span></div><div id="dashboardResearchPanel" class="dashboard-research-panel hidden"></div>
  <div class="dashboard-ticker-strip" id="dashboardMarketStrip" aria-label="Market indexes and commodities"></div>
  <div class="dashboard-hero">
   <div class="dashboard-value"><div class="dashboard-value-top"><span class="dashboard-eyebrow" id="dashboardValueScope">ESTIMATED PORTFOLIO VALUE</span><button type="button" id="dashboardPrivacyToggle" class="dashboard-icon-btn" aria-pressed="false">◉ Hide balances</button></div><div class="dashboard-big-number" id="dashboardHeadlineValue">—</div><div id="dashboardHeadlineMove" class="dashboard-movement"></div><small class="dashboard-fineprint">Market-adjusted estimate · not an official brokerage balance</small><div id="dashboardCheckpointTrend" class="dashboard-checkpoint-trend" aria-label="Saved checkpoint history"></div></div>
@@ -271,9 +271,9 @@ const holdingsViewAccounts=()=>{const id=$("holdingsAccountFilter").value;return
 const holdingsViewRows=()=>{const ids=new Set(holdingsViewAccounts().map(a=>a.id));return holdings().filter(h=>ids.has(h.accountId))};
 let cashDisplayedAccount=null,cashDisplayedValue=null;
 const label=a=>a?a.broker+" · "+a.name:"Missing account";
-const value=h=>Number.isFinite(Number(h.marketValue))&&h.marketValue!==null&&h.marketValue!==undefined?Number(h.marketValue):h.quantity*h.price,profit=h=>h.basis===null||h.basis===undefined?null:value(h)-h.basis;
+const value=h=>h.brokerPriceMissing?null:Number.isFinite(Number(h.marketValue))&&h.marketValue!==null&&h.marketValue!==undefined?Number(h.marketValue):h.quantity*h.price,profit=h=>h.basis===null||h.basis===undefined||h.brokerPriceMissing?null:value(h)-h.basis;
 const dividends=h=>{let d=state.dividends.find(x=>x.holdingId===h.id);return d?h.quantity*d.perShare*d.frequency:0};
-const cashFor=id=>{const a=state.accounts.find(a=>a.id===id);return Number((a?.connected?.provider==="schwab"?a.connected.reportedCash:state.cash.find(c=>c.accountId===id)?.amount)||0)};
+const cashFor=id=>{const a=state.accounts.find(a=>a.id===id);return Number((a?.connected?.brokerKey==="usbank"?a.connected.cashForTotals:a?.connected?.provider==="schwab"?a.connected.reportedCash:state.cash.find(c=>c.accountId===id)?.amount)||0)};
 // Market quotes are independent of SnapTrade snapshots. Never mutate broker prices or equity.
 function usableMarketQuote(h){
  if(h.kind==="money"||h.currency&&h.currency!=="USD")return null;
@@ -291,17 +291,17 @@ function usableMarketQuote(h){
  if(["snaptrade","schwab"].includes(account?.connected?.provider)&&Number.isFinite(syncTime)&&Number.isFinite(fetchedTime)&&fetchedTime<syncTime)return null;
  return q;
 }
-function effectivePrice(h){return Number(usableMarketQuote(h)?.price??h.price)}
-function estimatedValue(h){const q=usableMarketQuote(h);if(!q)return value(h);return value(h)+Number(h.quantity||0)*(Number(q.price)-Number(h.price||0))}
-function estimatedProfit(h){return h.basis==null?null:estimatedValue(h)-Number(h.basis)}
+function effectivePrice(h){const q=usableMarketQuote(h);return h.brokerPriceMissing&&!q?null:Number(q?.price??h.price)}
+function estimatedValue(h){const q=usableMarketQuote(h);if(h.brokerPriceMissing)return q?Number(h.quantity)*Number(q.price):null;if(!q)return value(h);return value(h)+Number(h.quantity||0)*(Number(q.price)-Number(h.price||0))}
+function estimatedProfit(h){const v=estimatedValue(h);return h.basis==null||v==null?null:v-Number(h.basis)}
 function marketEstimate(accs=accounts()){
  const hs=state.holdings.filter(h=>accs.some(a=>a.id===h.accountId));
  let movement=0,covered=0,eligible=0;
- for(const h of hs){if(h.kind==="money"||h.currency&&h.currency!=="USD")continue;eligible+=Math.abs(value(h));if(usableMarketQuote(h)){movement+=estimatedValue(h)-value(h);covered+=Math.abs(value(h))}}
+ for(const h of hs){if(h.brokerPriceMissing||h.kind==="money"||h.currency&&h.currency!=="USD")continue;eligible+=Math.abs(value(h));if(usableMarketQuote(h)){movement+=estimatedValue(h)-value(h);covered+=Math.abs(value(h))}}
  return {reported:totals(accs).total,estimated:totals(accs).total+movement,movement,covered,eligible};
 }
 
-function totals(accs=accounts()){let h=state.holdings.filter(x=>accs.some(a=>a.id===x.accountId));let sec=h.reduce((t,x)=>t+value(x),0),cash=accs.reduce((t,a)=>t+cashFor(a.id),0),basis=h.filter(x=>x.basis!==null&&x.basis!==undefined).reduce((t,x)=>t+Number(x.basis),0),income=h.reduce((t,x)=>t+dividends(x),0);let pending=state.pendingAdjustments.filter(p=>accs.some(a=>a.id===p.accountId)).reduce((t,p)=>t+Number(p.amount||0),0);let moneyFund=h.filter(x=>x.kind==="money").reduce((t,x)=>t+value(x),0);let connected=accs.filter(a=>["snaptrade","schwab"].includes(a.connected?.provider)),connectedIds=new Set(connected.map(a=>a.id));let connectedTotal=connected.reduce((t,a)=>t+Number(a.connected.reportedEquity||0),0);let nonConnectedSec=h.filter(x=>!connectedIds.has(x.accountId)).reduce((t,x)=>t+value(x),0);let nonConnectedCash=accs.filter(a=>!connectedIds.has(a.id)).reduce((t,a)=>t+cashFor(a.id),0);let nonConnectedPending=state.pendingAdjustments.filter(p=>!connectedIds.has(p.accountId)&&accs.some(a=>a.id===p.accountId)).reduce((t,p)=>t+Number(p.amount||0),0);let known=h.filter(x=>x.basis!==null&&x.basis!==undefined);return {sec,cash,basis,income,pending,moneyFund,total:connectedTotal+nonConnectedSec+nonConnectedCash+nonConnectedPending,pnl:known.reduce((t,x)=>t+value(x)-Number(x.basis),0)}}
+function totals(accs=accounts()){let h=state.holdings.filter(x=>accs.some(a=>a.id===x.accountId));let sec=h.reduce((t,x)=>t+value(x),0),cash=accs.reduce((t,a)=>t+cashFor(a.id),0),basis=h.filter(x=>x.basis!==null&&x.basis!==undefined).reduce((t,x)=>t+Number(x.basis),0),income=h.reduce((t,x)=>t+dividends(x),0);let pending=state.pendingAdjustments.filter(p=>accs.some(a=>a.id===p.accountId)).reduce((t,p)=>t+Number(p.amount||0),0);let moneyFund=h.filter(x=>x.kind==="money").reduce((t,x)=>t+value(x),0);let connected=accs.filter(a=>["snaptrade","schwab"].includes(a.connected?.provider)),connectedIds=new Set(connected.map(a=>a.id));let connectedTotal=connected.reduce((t,a)=>t+Number(a.connected.reportedEquity||0),0);let nonConnectedSec=h.filter(x=>!connectedIds.has(x.accountId)).reduce((t,x)=>t+value(x),0);let nonConnectedCash=accs.filter(a=>!connectedIds.has(a.id)).reduce((t,a)=>t+cashFor(a.id),0);let nonConnectedPending=state.pendingAdjustments.filter(p=>!connectedIds.has(p.accountId)&&accs.some(a=>a.id===p.accountId)).reduce((t,p)=>t+Number(p.amount||0),0);let known=h.filter(x=>x.basis!==null&&x.basis!==undefined&&!x.brokerPriceMissing);return {sec,cash,basis,income,pending,moneyFund,total:connectedTotal+nonConnectedSec+nonConnectedCash+nonConnectedPending,pnl:known.reduce((t,x)=>t+value(x)-Number(x.basis),0)}}
 function selectOptions(sel,rows,display){let prev=sel.value;sel.innerHTML=rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(display(r))+'</option>').join("");if(rows.some(x=>x.id===prev))sel.value=prev}
 function renderCashAccount(force=false){
  const form=$("cashForm"),input=form.elements.amount,account=holdingsViewAccounts().find(a=>a.id===$("cashAccount").value),connected=["snaptrade","schwab"].includes(account?.connected?.provider),reported=account?.connected?.reportedCash;
@@ -423,12 +423,12 @@ function renderDashboardHoldings(){
  rows.forEach(row=>{const keep=matches.includes(row)&&shown<cap;row.hidden=!keep;if(keep)shown++});
  const visibleIds=new Set(matches.map(r=>r.dataset.holdingId));
  const matchedHoldings=holdings().filter(h=>visibleIds.has(h.id));
- const totalDay=matchedHoldings.reduce((sum,h)=>{const prior=Number(usableMarketQuote(h)?.previousClose??h.previousClose);return prior>0&&h.kind!=="money"?sum+(effectivePrice(h)-prior)*Number(h.quantity||0):sum},0);
+ const totalDay=matchedHoldings.reduce((sum,h)=>{const prior=Number(usableMarketQuote(h)?.previousClose??h.previousClose);return prior>0&&effectivePrice(h)!=null&&h.kind!=="money"?sum+(effectivePrice(h)-prior)*Number(h.quantity||0):sum},0);
  const totalValue=matchedHoldings.reduce((sum,h)=>sum+estimatedValue(h),0);
- const pnlHoldings=matchedHoldings.filter(h=>h.basis!=null);
+ const pnlHoldings=matchedHoldings.filter(h=>estimatedProfit(h)!=null);
  const totalPnl=pnlHoldings.reduce((sum,h)=>sum+estimatedProfit(h),0);
  const columns=holdingColumnDefs.filter(([key])=>holdingColumns().includes(key));
- const content={account:"TOTAL",ticker:"TOTAL",positionDay:money(totalDay),value:money(totalValue),pnl:pnlHoldings.length?money(totalPnl):"—"};
+ const content={account:"TOTAL",ticker:"TOTAL",positionDay:money(totalDay),value:money(totalValue)+(matchedHoldings.some(h=>estimatedValue(h)==null)?" (partial)":""),pnl:pnlHoldings.length?money(totalPnl)+(matchedHoldings.some(h=>estimatedProfit(h)==null)?" (partial)":""):"—"};
  const tableEl=host.querySelector("table");if(tableEl&&matches.length){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=content[key]||"";tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
  if(counter)counter.textContent=matches.length+" matching holdings"+(!dashboardHoldingsExpanded&&matches.length>12?" · showing first 12":"");
  if(more){more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length}
@@ -447,12 +447,12 @@ function renderHoldingTable(rows){
     account:'<span class="holding-account-label">'+esc(label(state.accounts.find(a=>a.id===h.accountId)))+'</span>',
     ticker:'<div class="holding-ticker-layout"><div class="holding-ticker-name"><strong>'+esc(h.symbol)+'</strong>'+(h.kind==="money"?' <span class="pill holding-money-badge">Money fund</span>':"")+'</div><div class="holding-ticker-refresh">'+action+'</div><div class="holding-ticker-ai">'+'<button type="button" class="market-ai-row" data-ai-holding="'+esc(String(h.symbol||"").toUpperCase())+'" title="Open AI research for '+esc(h.symbol)+'" aria-label="Open AI research for '+esc(h.symbol)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="M19 14v6m-3-3h6M5 3v4M3 5h4"/></svg></button><button type="button" class="holding-note-icon '+(window.marketHasRowNote?.(h.symbol)?"has-note":"")+'" data-row-note="'+esc(h.symbol)+'" title="'+(window.marketHasRowNote?.(h.symbol)?"View saved research note":"Add research note")+' for '+esc(h.symbol)+'" aria-label="'+(window.marketHasRowNote?.(h.symbol)?"View saved research note":"Add research note")+' for '+esc(h.symbol)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/>'+(window.marketHasRowNote?.(h.symbol)?'<path d="m8 10 3 3 5-5"/>':'<path d="M12 7v6m-3-3h6"/>')+'</svg></button>'+'</div></div>',
     shares:num(h.quantity),
-    last:money(price)+quoteTime,
-    broker:money(h.price),
+    last:(price==null?"—":money(price))+(h.brokerPriceMissing&&!q?' <small>Price unavailable</small>':quoteTime),
+    broker:h.brokerPriceMissing?"—":money(h.price),
     previous:prior>0?money(prior):"—",
-    change:prior>0?'<span class="'+(price>=prior?"positive":"negative")+'">'+money(price-prior)+' ('+pct((price-prior)/prior*100)+')</span>':"—",
-    positionDay:prior>0?'<span class="'+(price>=prior?"positive":"negative")+'">'+money((price-prior)*h.quantity)+'</span>':"—",
-    value:money(v),
+    change:prior>0&&price!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+money(price-prior)+' ('+pct((price-prior)/prior*100)+')</span>':"—",
+    positionDay:prior>0&&price!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+money((price-prior)*h.quantity)+'</span>':"—",
+    value:v==null?"—":money(v),
     basis:h.basis==null?"—":money(h.basis),
     pnl:p==null?"—":'<span class="'+(p>=0?"positive":"negative")+'">'+money(p)+'</span>',
     source:q?esc(q.source||'Market data')+' · '+esc(new Date(q.asof).toLocaleString()):esc(h.quoteSource||"Recorded"),
@@ -466,18 +466,18 @@ function renderDashboardValue(){
  const ids=new Set(acc.map(a=>a.id)),hs=state.holdings.filter(h=>ids.has(h.accountId)),t=totals(acc);
  const broker=acc[0]?.broker||dashboardBroker;
  $("dashboardValueScope").textContent=dashboardBroker?"ESTIMATED PORTFOLIO VALUE · "+broker.toUpperCase():"ESTIMATED PORTFOLIO VALUE";
-   const dayRows=hs.filter(h=>h.kind!=="money"&&Number(usableMarketQuote(h)?.previousClose??h.previousClose)>0&&Number(h.quantity)>0);
+   const dayRows=hs.filter(h=>h.kind!=="money"&&effectivePrice(h)!=null&&Number(usableMarketQuote(h)?.previousClose??h.previousClose)>0&&Number(h.quantity)>0);
  const dayChange=dayRows.reduce((sum,h)=>sum+(effectivePrice(h)-Number(usableMarketQuote(h)?.previousClose??h.previousClose))*h.quantity,0);
  const dayBase=dayRows.reduce((sum,h)=>sum+Number(usableMarketQuote(h)?.previousClose??h.previousClose)*h.quantity,0);
  const dailySummary=dayRows.length?'<span class="'+(dayChange>=0?"positive":"negative")+'">'+money(dayChange)+' ('+pct(dayBase?dayChange/dayBase*100:0)+')</span>':'—';
  const estimate=marketEstimate(acc);
- const estimatedPnl=hs.filter(h=>h.basis!=null).reduce((sum,h)=>sum+estimatedProfit(h),0);
+ const estimatedPnl=hs.filter(h=>estimatedProfit(h)!=null).reduce((sum,h)=>sum+estimatedProfit(h),0);const incompletePnl=hs.some(h=>h.brokerPriceMissing&&estimatedProfit(h)==null);
  const estimateChange=estimate.estimated-t.total,coverage=estimate.eligible?100*estimate.covered/estimate.eligible:0;
  $("dashboardHeadlineValue").textContent=state.dashboardPrivacyHidden?"****":money(estimate.estimated);
- $("dashboardHeadlineMove").innerHTML=state.dashboardPrivacyHidden?"****":'<span class="'+(estimateChange>=0?"positive":"negative")+'">'+(estimateChange>=0?"+":"")+money(estimateChange)+'</span> market adjustment <small style="font-weight:400;color:var(--dash-sub)"> · '+pct(coverage)+' quote coverage</small>';
+ $("dashboardHeadlineMove").innerHTML=state.dashboardPrivacyHidden?"****":'<span class="'+(estimateChange>=0?"positive":"negative")+'">'+(estimateChange>=0?"+":"")+money(estimateChange)+'</span> market adjustment <small style="font-weight:400;color:var(--dash-sub)"> · '+pct(coverage)+' quote coverage'+(hs.some(h=>h.brokerPriceMissing)?' · missing broker baseline excluded':'')+'</small>';
  const metricItems=[
   ["Last Reported",money(t.total)],
-  ["Est. Unrealized P&L",'<span class="'+(estimatedPnl>=0?"positive":"negative")+'">'+money(estimatedPnl)+'</span>'],
+  [incompletePnl?"Est. Unrealized P&L (partial)":"Est. Unrealized P&L",'<span class="'+(estimatedPnl>=0?"positive":"negative")+'">'+money(estimatedPnl)+'</span>'],
   ["Covered Daily Change",dailySummary],
   ["Cash + Money Funds",money(t.cash+t.moneyFund)],
   ["Annual Dividends",money(t.income)],
@@ -510,7 +510,7 @@ function render(){
   return '<p><strong>'+esc(a.name)+'</strong> · Broker equity '+money(c.reportedEquity)+
    '; priced positions '+money(c.reconstructedPositionValue)+
    '; difference '+money(difference)+
-   '; missing cost basis '+num(c.basisMissing||0)+
+   '; missing broker prices '+num(c.missingPriceCount||0)+'; missing cost basis '+num(c.basisMissing||0)+
    '; balance as of '+esc(c.asOf||"unknown")+
    '. <small>Difference can reflect pending activity, margin or provider timing; not automatically treated as extra cash.</small></p>';
  }).join("");
@@ -520,7 +520,7 @@ function render(){
  selectOptions($("basketHolding"),state.holdings,x=>x.symbol+" · "+label(state.accounts.find(a=>a.id===x.accountId))+(x.basketId?" · "+(state.baskets.find(b=>b.id===x.basketId)?.name||""):""));
  let bSel=$("basketSelect"),previousBasket=bSel.value;bSel.innerHTML='<option value="">Unassigned</option>'+state.baskets.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.name)+'</option>').join("");if(state.baskets.some(b=>b.id===previousBasket))bSel.value=previousBasket;
  $("basketOverview").innerHTML=table(["Basket","Positions","Accounts","Value","Annual Income","Action"],state.baskets.map(b=>{let v=holdings().filter(h=>h.basketId===b.id),ac=new Set(v.map(h=>h.accountId));return '<tr>'+td(esc(b.name))+td(num(v.length))+td(num(ac.size))+td(money(v.reduce((t,h)=>t+value(h),0)))+td(money(v.reduce((t,h)=>t+dividends(h),0)))+td(b.id?bDeleteButton(b.id):"")+'</tr>'}));
- $("basketPositions").innerHTML=table(["Basket","Account","Ticker","Shares","Market Value","Basis","P&L"],holdings().filter(h=>h.basketId).map(h=>'<tr>'+td(esc(state.baskets.find(b=>b.id===h.basketId)?.name||"Unassigned"))+td(esc(label(state.accounts.find(a=>a.id===h.accountId))))+td(esc(h.symbol))+td(num(h.quantity))+td(money(value(h)))+td(money(h.basis))+td(money(profit(h)))+'</tr>'));
+ $("basketPositions").innerHTML=table(["Basket","Account","Ticker","Shares","Market Value","Basis","P&L"],holdings().filter(h=>h.basketId).map(h=>'<tr>'+td(esc(state.baskets.find(b=>b.id===h.basketId)?.name||"Unassigned"))+td(esc(label(state.accounts.find(a=>a.id===h.accountId))))+td(esc(h.symbol))+td(num(h.quantity))+td(value(h)==null?"—":money(value(h)))+td(money(h.basis))+td(profit(h)==null?"—":money(profit(h)))+'</tr>'));
  selectOptions($("accountOwner"),state.owners,x=>x.name);renderHoldingsAccountSelectors();selectOptions($("divHolding"),state.holdings,x=>x.symbol+" — "+label(state.accounts.find(a=>a.id===x.accountId)));
  $("ownerList").innerHTML=table(["Owner","My portfolio?","Action"],state.owners.map(x=>'<tr>'+td(esc(x.name))+td(x.primary?"Yes":"No")+td(x.id==="me"?"Default":b("toggleOwner",x.id,x.primary?"Exclude":"Include"))+'</tr>'));
  $("accountsTable").innerHTML=table(["Owner","Broker","Label","Account #","Type","Value","Action"],state.accounts.map(a=>'<tr>'+td(esc(state.owners.find(o=>o.id===a.ownerId)?.name||"Unknown"))+td(esc(a.broker))+td(esc(a.name)+(["snaptrade","schwab"].includes(a.connected?.provider)?' <span class="pill">Connected · '+esc(a.connected.provider==='schwab'?'Schwab':'SnapTrade')+'</span>':""))+td(esc(maskedAccountLabel(a)))+td(esc(a.type))+td(money(totals([a]).total))+td('<button class="btn secondary" data-op="renameAccount" data-id="'+esc(a.id)+'">Edit</button> '+(["snaptrade","schwab"].includes(a.connected?.provider)?"Synced":b("deleteAccount",a.id,"Delete")))+'</tr>'));
@@ -697,12 +697,14 @@ for(let row of rows){let q=Object.fromEntries(head.map((k,j)=>[k,String(row[j]||
 stagedQuotes=quotes;$("applyQuotes").disabled=!quotes.length;$("quotePreview").innerHTML='<p class="note">Review unverified quotes before applying. All accounts holding a ticker will receive that price.</p>'+table(["Symbol","Price","As of","Source"],quotes.map(q=>"<tr>"+td(esc(q.symbol))+td(money(q.price))+td(esc(q.asof))+td(esc(q.source))+"</tr>"))}catch(e){stagedQuotes=null;$("applyQuotes").disabled=true;alert(e.message)}};
 $("applyQuotes").onclick=async()=>{if(!stagedQuotes?.length)return;if(!confirm("Apply "+stagedQuotes.length+" externally researched prices?"))return;let count=0;for(let q of stagedQuotes){for(let h of state.holdings.filter(h=>h.symbol.toUpperCase()===q.symbol&&!["snaptrade","schwab"].includes(h.source)&&!state.accounts.some(a=>a.id===h.accountId&&["snaptrade","schwab"].includes(a.connected?.provider)))){h.price=q.price;h.marketValue=null;h.quoteAsOf=q.asof;h.quoteSource=q.source;count++}state.quoteHistory.push({...q,id:uid(),importedAt:new Date().toISOString()})}stagedQuotes=null;$("applyQuotes").disabled=true;await save();toast(count+" positions repriced")};
 let dashboardRefreshing=false;
-async function runDashboardRefresh(steps){if(dashboardRefreshing)return;dashboardRefreshing=true;const buttons=["dashboardRefreshPrices","dashboardRefreshAll","dashboardRefreshFidelity","dashboardRefreshSchwab","dashboardRefreshIndexes"].map($);buttons.forEach(b=>b.disabled=true);try{for(const step of steps)await step?.()}catch(e){toast("Refresh: "+e.message)}finally{dashboardRefreshing=false;buttons.forEach(b=>b.disabled=false)}}
+async function runDashboardRefresh(steps){if(dashboardRefreshing)return;dashboardRefreshing=true;const buttons=["dashboardRefreshPrices","dashboardRefreshAll","dashboardRefreshFidelity","dashboardRefreshSchwab","dashboardRefreshUSBank","dashboardRefreshIBKR","dashboardRefreshIndexes"].map($);buttons.forEach(b=>b.disabled=true);try{for(const step of steps)await step?.()}catch(e){toast("Refresh: "+e.message)}finally{dashboardRefreshing=false;buttons.forEach(b=>b.disabled=false)}}
 $("dashboardRefreshPrices").onclick=()=>runDashboardRefresh([window.marketPortfolioRefreshPrices]);
 $("dashboardRefreshFidelity").onclick=()=>runDashboardRefresh([window.marketRefreshFidelity]);
 $("dashboardRefreshSchwab").onclick=()=>runDashboardRefresh([window.marketRefreshSchwab]);
+$("dashboardRefreshUSBank").onclick=()=>runDashboardRefresh([window.marketRefreshUSBank]);
+$("dashboardRefreshIBKR").onclick=()=>runDashboardRefresh([window.marketPreviewIBKR]);
 $("dashboardRefreshIndexes").onclick=()=>runDashboardRefresh([()=>window.marketIndexRefresh?.()]);
-$("dashboardRefreshAll").onclick=()=>runDashboardRefresh([window.marketRefreshFidelity,window.marketRefreshSchwab,window.marketPortfolioRefreshPrices,()=>window.marketIndexRefresh?.(),()=>window.marketSpotRefresh?.()]);
-$("dashboardRefreshAccounts").onclick=()=>{const target=document.querySelector('nav button[data-tab="schwab-connected"]');if(target)target.click()};
+$("dashboardRefreshAll").onclick=()=>runDashboardRefresh([window.marketRefreshFidelity,window.marketRefreshSchwab,window.marketRefreshUSBank,window.marketPreviewIBKR,window.marketPortfolioRefreshPrices,()=>window.marketIndexRefresh?.(),()=>window.marketSpotRefresh?.()]);
+$("dashboardRefreshAccounts").onclick=()=>window.open("https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net/api/brokerage/manage","_blank","noopener,noreferrer");
 load().catch(e=>{console.error(e);alert("Local database unavailable: "+e.message)});
-</script><script src="js/ai-research.js?v=20261130-research-workspace-5"></script><script src="js/integrations.js?v=20261130-dashboard-index-6"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/live-markets.js?v=20261130-broker-1"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261127-sync-2"></script><script src="js/sharepoint-sync.js?v=20261127-gemini-metadata-2"></script></body></html>
+</script><script src="js/ai-research.js?v=20261130-research-workspace-5"></script><script src="js/integrations.js?v=20261130-dashboard-index-6"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/additional-broker-sync.js?v=20261201-usbank-1"></script><script src="js/live-markets.js?v=20261130-broker-1"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261127-sync-2"></script><script src="js/sharepoint-sync.js?v=20261127-gemini-metadata-2"></script></body></html>
