@@ -70,7 +70,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboard .dashboard-holdings-table tfoot td{font-weight:750;border-top:2px solid var(--dash-border);background:var(--dash-card)}
 #dashboard .dashboard-holdings-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
 #dashboard .dashboard-holdings-footer .btn{padding:7px 12px}
-#dashboard .dashboard-secondary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#dashboard .dashboard-secondary-grid{display:grid;grid-template-columns:minmax(0, 7fr) minmax(0, 3fr);gap:14px;align-items:start}#dashboard .dashboard-secondary-grid>.card{min-width:0}@media(max-width:1000px){#dashboard .dashboard-secondary-grid{grid-template-columns:minmax(0,1fr)}}
 #dashboard .dashboard-details{padding:12px 18px}
 #dashboard .dashboard-details summary{cursor:pointer;font-weight:670;color:var(--dash-text)}
 #dashboard .dashboard-details summary .muted{font-weight:400;font-size:12px}
@@ -189,7 +189,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #accountBreakdown th:first-child,#accountBreakdown td:first-child{width:34%;overflow-wrap:break-word;word-break:normal;padding-right:10px}
 #accountBreakdown th:nth-child(2),#accountBreakdown td:nth-child(2){width:21%;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 #accountBreakdown th:nth-child(3),#accountBreakdown td:nth-child(3){width:21%;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-#accountBreakdown th:nth-child(4),#accountBreakdown td:nth-child(4){width:24%;text-align:right;font-variant-numeric:tabular-nums}#accountBreakdown td:nth-child(4) small{display:block}#accountBreakdown td:nth-child(n+2){font-size:13px}
+#accountBreakdown th:nth-child(4),#accountBreakdown td:nth-child(4){width:24%;text-align:right;font-variant-numeric:tabular-nums}#accountBreakdown td:nth-child(4) small{display:block;color:inherit;opacity:.85}#accountBreakdown td:nth-child(n+2){font-size:13px}
 @media(max-width:600px){#accountBreakdown table{min-width:570px}}
 .holdings-config{border:1px solid #dbe3ec;background:#f8fafc;padding:14px;margin:12px 0;border-radius:10px}
 .holdings-column-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 16px}
