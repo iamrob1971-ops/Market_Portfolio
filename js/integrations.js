@@ -247,7 +247,7 @@ window.marketRefreshWatchlistQuotes=async input=>{
    }
   }
   if(good||details){await save();document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{watchlist:true}}))}
-  return {message:good+" quotes available · "+details+" fundamentals returned · "+failed+" quotes unavailable. Fundamentals require expanded Azure gateway."};
+  return {message:good+" quotes available · "+details+" fundamentals returned · "+failed+" quotes unavailable."+(details<targets.length?" Some fundamentals unavailable.":"")};
  }finally{watchlistRefreshing=false}
 };
 const indexMap={"^GSPC":"$SPX","^DJI":"$DJI","^IXIC":"$COMPX"};
