@@ -21,7 +21,7 @@ const isConnected=a=>a.connected?.provider==="snaptrade";
 const checkedMoney=v=>validNumber(v)?number(v):null;
 const fmtMoney=n=>n==null?"Unavailable":money(n);
 function connectedAccounts(){return state.accounts.filter(a=>isFidelity(a)&&isConnected(a))}
-function showStatus(s){message.textContent=s}
+function showStatus(s){message.textContent=s;const d=document.getElementById("dashboardFidelityStatus");if(d)d.textContent=s}
 function renderConnected(){
  const list=connectedAccounts();
  if(!list.length){details.textContent="No connected Fidelity accounts have been loaded into this browser. Existing CSV entries will be replaced on the first successful import.";return}
@@ -45,7 +45,7 @@ function renderConnected(){
 // Primary path: direct authenticated GET to Azure. Browser must allow the
 // approved GitHub Pages origin with credentials; Azure still checks Entra OID.
 async function refreshDirect(){
- if(working)return;
+ if(working||button.disabled)return;
  button.disabled=true;
  showStatus("Connecting securely to Azure and requesting the Fidelity snapshot...");
  try{
@@ -78,6 +78,7 @@ async function refreshDirect(){
  }finally{button.disabled=false}
 }
 button.addEventListener("click",()=>void refreshDirect());
+window.marketRefreshFidelity=refreshDirect;
 loginButton.addEventListener("click",()=>{
  const win=window.open(AZURE_ORIGIN+"/.auth/login/aad","marketPortfolioAzureLogin");
  if(!win)showStatus("Allow pop-ups for this site to open the Microsoft sign-in page.");
