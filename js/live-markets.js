@@ -19,7 +19,7 @@ $("fw-group").onchange=renderGroups;
 $("fw-view-group").onchange=renderLive;
 $("fw-rename").onclick=async()=>{const g=group();if(!g)return;const name=prompt("Rename watchlist group",g.name);if(name===null)return;const clean=name.trim().slice(0,50);if(!clean)return alert("Enter a group name.");if(state.focusGroups.some(x=>x.id!==g.id&&x.name.toLowerCase()===clean.toLowerCase()))return alert("Group name already exists.");const old=g.name;g.name=clean;try{await save();renderGroups();toast("Watchlist renamed")}catch(e){g.name=old;renderGroups();alert("Rename failed: "+e.message)}};
 $("fw-create").onclick=async()=>{init();let name=$("fw-group-name").value.trim().slice(0,50);if(!name)return alert("Enter a group name.");if(state.focusGroups.some(g=>g.name.toLowerCase()===name.toLowerCase()))return alert("Already exists.");const id=uid();state.focusGroups.push({id,name,symbols:[]});await save();renderGroups();$("fw-group").value=id;renderGroups();$("fw-group-name").value=""};
-async function addSymbol(t){init();let symbol=String(t||"").trim().toUpperCase();if(!symok(symbol))return alert("Invalid symbol.");let g=group();if(!g)return;if(g.symbols.includes(symbol))return alert("Already in this group.");if(!focusSymbols().includes(symbol)&&focusSymbols().length>=20)return alert("20 unique live symbols maximum for this initial version.");g.symbols.push(symbol);await save();renderGroups();subscribeCurrent()}
+async function addSymbol(t){init();let symbol=String(t||"").trim().toUpperCase();if(!symok(symbol))return alert("Invalid symbol.");let g=group();if(!g)return;if(g.symbols.includes(symbol))return alert("Already in this group.");if(!focusSymbols().includes(symbol)&&focusSymbols().length>=20)return alert("20 unique live symbols maximum for this initial version.");g.symbols.push(symbol);await save();renderGroups();subscribeCurrent();await refreshWatchlist([symbol])}
 $("fw-add").onclick=()=>addSymbol($("fw-symbol").value);
 $("fw-add-held").onclick=()=>addSymbol($("fw-holdings").value);
 $("fw-del-group").onclick=async()=>{let g=group();if(!g||!confirm("Delete watchlist group "+g.name+"? No holdings will be removed."))return;state.focusGroups=state.focusGroups.filter(x=>x!==g);if(!state.focusGroups.length)state.focusGroups=[{id:uid(),name:"Focus",symbols:[]}];await save();renderGroups();subscribeCurrent()};
@@ -42,7 +42,7 @@ function renderLive(){
 }
 let watchlistQuoteBusy=false;
 async function refreshWatchlist(symbols){
- if(watchlistQuoteBusy)return;
+ if(watchlistQuoteBusy){streamStatus("Another watchlist refresh is running. New symbols are saved; use Refresh watchlist to load their data.");return;}
  if(!symbols.length)return streamStatus("Add watchlist symbols first.");
  watchlistQuoteBusy=true;
  const button=$("fw-refresh-quotes");button.disabled=true;
