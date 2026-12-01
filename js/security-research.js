@@ -69,7 +69,7 @@ async function loadDetails(symbol,quoteOnly=false){
   const calendar=await get("calendar/dividend",{from:today,to:future,symbol});
   const m=metrics?.metric||{},rawPrice=val(quote?.c),price=rawPrice>0?rawPrice:null,rawPrior=val(quote?.pc),prior=rawPrior>0?rawPrior:null,open=val(quote?.o),high=val(quote?.h),low=val(quote?.l);
   const hi52=val(m["52WeekHigh"]),lo52=val(m["52WeekLow"]);
-  const dividend=val(m.dividendPerShareAnnual),yieldValue=val(m.dividendYieldIndicatedAnnual);
+  const dividend=val(m.dividendPerShareAnnual),providerYield=val(m.dividendYieldIndicatedAnnual),calculatedYield=dividend!==null&&dividend>=0&&price>0?100*dividend/price:null,yieldValue=calculatedYield??providerYield;
   const entries=Array.isArray(calendar?.dividendCalendar)?calendar.dividendCalendar:[];
   const upcoming=entries.filter(x=>String(x.symbol||"").toUpperCase()===symbol.toUpperCase()).sort((a,b)=>String(a.date||a.exDate).localeCompare(String(b.date||b.exDate)))[0];
   const dated=quote?.t>0?new Date(quote.t*1000).toLocaleString():"Timestamp unavailable";
@@ -82,14 +82,14 @@ async function loadDetails(symbol,quoteOnly=false){
    box("Open / Day high / Day low",[open,high,low].map(v=>moneyVal(v)).join(" / ")),
    box("52-week range",lo52!==null&&hi52!==null?moneyVal(lo52)+" – "+moneyVal(hi52):"Unavailable"),
    box("Annual indicated dividend/share",moneyVal(dividend)),
-   box("Indicated annual dividend yield",yieldValue===null?"Unavailable":yieldValue.toFixed(2)+"%"),
+   box(calculatedYield!==null?"Annual yield (calculated)":"Indicated annual dividend yield (provider)",yieldValue===null?"Unavailable":yieldValue.toFixed(2)+"%"),
    box("Next announced ex-date",upcoming?.date||upcoming?.exDate||"Not available"),
    box("Next announced payment",upcoming?.payDate||upcoming?.paymentDate||"Not available"),
    box("Market capitalization",val(profile?.marketCapitalization)===null?"Unavailable":fmtNumber(val(profile.marketCapitalization))+" million"),
    box("Industry",profile?.finnhubIndustry||"Unavailable"),
    box("Exchange",profile?.exchange||"Unavailable")
   ];
-  output.innerHTML='<h3>'+E(profile?.name||symbol)+' <small>('+E(symbol)+')</small></h3><p class="muted">Quote as of '+E(dated)+' · '+E(schwab?.source||"Finnhub")+'. For some securities last trade may be delayed or stale. Dividend dates are not estimates.</p><div class="research-data">'+stats.join("")+'</div>'+
+  output.innerHTML='<h3>'+E(profile?.name||symbol)+' <small>('+E(symbol)+')</small></h3><p class="muted">Quote as of '+E(dated)+' · '+E(schwab?.source||"Finnhub")+'. For some securities last trade may be delayed or stale. Dividend dates are not estimates. Calculated annual yield uses the reported annual dividend per share divided by the displayed last quote; the dividend figure may be trailing or stale, especially for funds. It is not a guaranteed forward yield.</p><div class="research-data">'+stats.join("")+'</div>'+
    (errors.length?'<details><summary>Some data unavailable</summary><p class="muted">'+E(errors.join(" · "))+'</p></details>':'');
   status("Showing "+symbol+". All unavailable fields are explicitly labeled.");
  }catch(err){status("Could not load security: "+String(err.message||err))}
