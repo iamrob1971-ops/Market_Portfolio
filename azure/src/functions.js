@@ -132,3 +132,46 @@ require("./brokerage");
 
 // Separate Schwab routes; existing Fidelity adapter is unchanged.
 require("./schwab");
+
+// Gold-API: completed UTC-day reference, not exchange settlement.
+const metalReferences=new Map(),metalPending=new Map(),metalAttempts=new Map();
+app.http("metalPreviousClose",{
+ methods:["GET"],authLevel:"anonymous",route:"metals/previous-close",
+ handler:async(req,context)=>{
+  try{
+   requirePrincipal(req);
+   const permitted=String(process.env.BROKERAGE_ALLOWED_OBJECT_ID||"").trim().toLowerCase();
+   const principal=JSON.parse(Buffer.from(req.headers.get("x-ms-client-principal"),"base64").toString("utf8"));
+   const oid=(principal.claims||[]).find(c=>["http://schemas.microsoft.com/identity/claims/objectidentifier","oid"].includes(c.typ))?.val||principal.userId;
+   if(!permitted||String(oid||"").toLowerCase()!==permitted)return json(403,{error:"Metal reference access not authorized"});
+   const symbol=req.query.get("symbol"),day=req.query.get("day");
+   if(!["XAU","XAG"].includes(symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(day||""))return json(400,{error:"Supply XAU or XAG and UTC quote day"});
+   const boundary=Date.parse(day+"T00:00:00Z"),today=Date.parse(new Date().toISOString().slice(0,10)+"T00:00:00Z");
+   if(!Number.isFinite(boundary)||new Date(boundary).toISOString().slice(0,10)!==day||boundary>today||today-boundary>3*86400000)return json(400,{error:"Quote day outside supported range"});
+   const key=process.env.GOLD_API_KEY;
+   if(!key)return json(503,{error:"GOLD_API_KEY not configured"});
+   const cacheKey=symbol+":"+day;
+   for(const k of metalReferences.keys())if(k.slice(4)<new Date(today-3*86400000).toISOString().slice(0,10))metalReferences.delete(k);
+   const cached=metalReferences.get(cacheKey);if(cached)return json(200,cached);
+   if(metalPending.has(cacheKey))return json(200,await metalPending.get(cacheKey));
+   // Shared free quota: throttle failed retries too. In-memory per instance.
+   const now=Date.now();
+   for(const [k,t] of metalAttempts)if(now-t>3600000)metalAttempts.delete(k);
+   if(metalAttempts.has(cacheKey)||metalAttempts.size>=8)return json(429,{error:"Metal reference retry deferred to conserve hourly quota"});
+   metalAttempts.set(cacheKey,now);
+   const pending=(async()=>{
+    const startTimestamp=Math.floor((boundary-4*86400000)/1000),endTimestamp=Math.floor(boundary/1000)-1;
+    const url=new URL("https://api.gold-api.com/ohlc/"+symbol);
+    url.searchParams.set("startTimestamp",String(startTimestamp));url.searchParams.set("endTimestamp",String(endTimestamp));
+    const res=await fetch(url,{headers:{"x-api-key":key,Accept:"application/json"},signal:AbortSignal.timeout(12000)});
+    if(!res.ok)throw Object.assign(Error("Gold-API history HTTP "+res.status),{status:502});
+    const data=await res.json();
+    if(typeof data.close!=="number"||!Number.isFinite(data.close)||data.close<=0||data.startTimestamp!==startTimestamp||data.endTimestamp!==endTimestamp)throw Object.assign(Error("Invalid Gold-API historical response"),{status:502});
+    const result={symbol,currency:"USD",quoteDay:day,previousClose:data.close,referenceEnd:new Date(endTimestamp*1000).toISOString(),source:"Gold-API OHLC",convention:"Last observation before UTC quote day within preceding four days; not exchange settlement"};
+    metalReferences.set(cacheKey,result);return result;
+   })();
+   metalPending.set(cacheKey,pending);
+   try{return json(200,await pending)}finally{metalPending.delete(cacheKey)}
+  }catch(e){return guard(e,context)}
+ }
+});
