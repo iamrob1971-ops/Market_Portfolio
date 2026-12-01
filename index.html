@@ -105,7 +105,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboard .broker-filter-pill[aria-pressed="true"]{background:var(--dash-accent);border-color:var(--dash-accent);color:white;font-weight:700}
 #dashboard.dashboard-dark .broker-filter-pill[aria-pressed="true"]{color:#17212e}
 #dashboard .dashboard-account-filter{display:flex;align-items:center;gap:8px;color:var(--dash-sub);margin:0}
-#dashboard .dashboard-account-filter select{width:auto;max-width:min(300px,70vw);background:var(--dash-card);color:var(--dash-text);border-color:var(--dash-border);padding:6px 9px}
+#dashboard .holdings-summary-ribbon{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:5px 18px;padding:7px 12px;margin:0 0 8px;border:1px solid var(--dash-border);border-radius:8px;background:var(--dash-card);color:var(--dash-text);font-size:12px;font-variant-numeric:tabular-nums}#dashboard .holdings-summary-ribbon[hidden]{display:none}#dashboard .holdings-summary-ribbon .summary-label{color:var(--dash-sub);font-weight:600}#dashboard .holdings-summary-ribbon .summary-item{display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap}#dashboard .holdings-summary-ribbon strong{font-size:13px}#dashboard .holdings-summary-ribbon .summary-caption{margin-right:auto;color:var(--dash-sub);font-size:11px}#dashboard .dashboard-account-filter select{width:auto;max-width:min(300px,70vw);background:var(--dash-card);color:var(--dash-text);border-color:var(--dash-border);padding:6px 9px}
 .account-edit-dialog{width:min(440px,calc(100vw - 32px));border:1px solid var(--border);border-radius:14px;padding:22px;color:#16283e;background:white}
 .account-edit-dialog::backdrop{background:#0d141e88}
 #holdings.holdings-dark{background:#0d141e;color:#ecf1f7;padding:16px;border-radius:16px;color-scheme:dark}
@@ -145,7 +145,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
    <div><h2>Holdings</h2><small>Same saved columns as your Holdings view · per-ticker ↻ refresh</small></div>
    <div class="dashboard-holdings-tools"><label class="sr-only" for="dashboardHoldingsSearch">Search holdings</label><input type="search" id="dashboardHoldingsSearch" placeholder="Search ticker or account…" autocomplete="off"><button type="button" class="btn secondary" id="dashboardHoldingsColumns">⚙ Columns</button><button type="button" class="btn secondary" id="dashboardHoldingsFull">Full holdings</button></div>
   </div>
-  <div class="dashboard-holdings-filters"><div id="dashboardBrokerPills" role="group" aria-label="Filter holdings by brokerage"></div><label class="dashboard-account-filter">Account <select id="dashboardAccountFilter" aria-label="Filter dashboard holdings by account"></select></label></div><div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
+  <div class="dashboard-holdings-filters"><div id="dashboardBrokerPills" role="group" aria-label="Filter holdings by brokerage"></div><label class="dashboard-account-filter">Account <select id="dashboardAccountFilter" aria-label="Filter dashboard holdings by account"></select></label></div><div id="dashboardHoldingsSummary" class="holdings-summary-ribbon" aria-label="Filtered holdings totals"></div><div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
   <div class="dashboard-holdings-footer"><span id="dashboardHoldingsCount" class="muted"></span><button id="dashboardHoldingsMore" class="btn secondary" type="button">Show more</button></div>
  </div>
  <div class="dashboard-secondary-grid">
@@ -423,13 +423,38 @@ function renderDashboardHoldings(){
  rows.forEach(row=>{const keep=matches.includes(row)&&shown<cap;row.hidden=!keep;if(keep)shown++});
  const visibleIds=new Set(matches.map(r=>r.dataset.holdingId));
  const matchedHoldings=holdings().filter(h=>visibleIds.has(h.id));
- const totalDay=matchedHoldings.reduce((sum,h)=>{const prior=Number(usableMarketQuote(h)?.previousClose??h.previousClose);return prior>0&&effectivePrice(h)!=null&&h.kind!=="money"?sum+(effectivePrice(h)-prior)*Number(h.quantity||0):sum},0);
+ const dayEligible=matchedHoldings.filter(h=>h.kind!=="money"&&(!h.currency||h.currency==="USD")&&Number(h.quantity)>0);
+ const dayRows=dayEligible.filter(h=>Number(usableMarketQuote(h)?.previousClose??h.previousClose)>0&&effectivePrice(h)!=null);
+ const totalDay=dayRows.reduce((sum,h)=>sum+(effectivePrice(h)-Number(usableMarketQuote(h)?.previousClose??h.previousClose))*Number(h.quantity),0);
+ const dayBase=dayRows.reduce((sum,h)=>sum+Number(usableMarketQuote(h)?.previousClose??h.previousClose)*Number(h.quantity),0);
  const totalValue=matchedHoldings.reduce((sum,h)=>sum+estimatedValue(h),0);
  const pnlHoldings=matchedHoldings.filter(h=>estimatedProfit(h)!=null);
  const totalPnl=pnlHoldings.reduce((sum,h)=>sum+estimatedProfit(h),0);
  const columns=holdingColumnDefs.filter(([key])=>holdingColumns().includes(key));
- const content={account:"TOTAL",ticker:"TOTAL",positionDay:money(totalDay),value:money(totalValue)+(matchedHoldings.some(h=>estimatedValue(h)==null)?" (partial)":""),pnl:pnlHoldings.length?money(totalPnl)+(matchedHoldings.some(h=>estimatedProfit(h)==null)?" (partial)":""):"—"};
- const tableEl=host.querySelector("table");if(tableEl&&matches.length){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=content[key]||"";tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
+ const dayPartial=dayRows.length<dayEligible.length, valuePartial=matchedHoldings.some(h=>estimatedValue(h)==null),pnlPartial=pnlHoldings.length<matchedHoldings.length;
+ const signedMoney=n=>(n>0?"+":"")+money(n);
+ const changePct=dayBase>0?(totalDay>0?"+":"")+pct(totalDay/dayBase*100):"—";
+ const content={account:"TOTAL",ticker:"TOTAL",change:changePct+(dayBase>0&&dayPartial?" (partial)":""),positionDay:dayRows.length?signedMoney(totalDay)+(dayPartial?" (partial)":""):"—",value:matchedHoldings.length?money(totalValue)+(valuePartial?" (partial)":""):"—",pnl:pnlHoldings.length?signedMoney(totalPnl)+(pnlPartial?" (partial)":""):"—"};
+ const signs={change:dayBase>0?totalDay:null,positionDay:dayRows.length?totalDay:null,pnl:pnlHoldings.length?totalPnl:null};
+ const tone=k=>signs[k]==null?"":signs[k]>0?"positive":signs[k]<0?"negative":"";
+ const hidden=!!state.dashboardPrivacyHidden;
+ const display=k=>hidden?"****":content[k];
+ const dayTitle=dayRows.length+" of "+dayEligible.length+" eligible holdings with prior close and current price; weighted by prior-close position value.";
+ const ribbon=$("dashboardHoldingsSummary");
+ if(ribbon){
+  ribbon.replaceChildren();ribbon.hidden=!matches.length;
+  if(matches.length){
+   const cap=document.createElement("span");cap.className="summary-caption";cap.textContent="FILTERED TOTALS · "+matches.length+" holdings";ribbon.append(cap);
+   for(const [key,label] of [["change","Day change"],["positionDay","Position day change"],["value","Market value"],["pnl","Unrealized P&L"]]){
+    const item=document.createElement("span");item.className="summary-item";
+    if(key==="change"||key==="positionDay")item.title=dayTitle;
+    const name=document.createElement("span");name.className="summary-label";name.textContent=label;
+    const val=document.createElement("strong");val.className=tone(key);val.textContent=display(key);
+    item.append(name,val);ribbon.append(item);
+   }
+  }
+ }
+ const tableEl=host.querySelector("table");if(tableEl&&matches.length){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=["change","positionDay","value","pnl"].includes(key)?display(key):content[key]||"";tdEl.className=tone(key);if(key==="change"||key==="positionDay")tdEl.title=dayTitle;tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
  if(counter)counter.textContent=matches.length+" matching holdings"+(!dashboardHoldingsExpanded&&matches.length>12?" · showing first 12":"");
  if(more){more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length}
 }
