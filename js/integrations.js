@@ -214,6 +214,42 @@ async function refreshPortfolioPrices(ss){
 el("fh-refresh").onclick=()=>{const max=el("fh-max").value;void refreshPortfolioPrices(max==="all"?symbols():symbols().slice(0,Number(max)))};
 window.marketPortfolioRefreshPrices=()=>refreshPortfolioPrices(symbols());
 window.marketSchwabBatch=schwabBatch;
+let watchlistRefreshing=false;
+window.marketRefreshWatchlistQuotes=async input=>{
+ if(watchlistRefreshing||busy||singleRefreshing)return {message:"Another quote refresh is running."};
+ const targets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}$/.test(s)).slice(0,20);
+ watchlistRefreshing=true;let good=0,details=0,failed=0;
+ try{
+  for(let i=0;i<targets.length;i+=20){
+   const chunk=targets.slice(i,i+20);
+   let raw=[];
+   try{
+    const r=await fetch(schwabOrigin+"/api/schwab/quotes?fundamentals=true&symbols="+encodeURIComponent(chunk.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
+    if(!r.ok)throw Error("Schwab HTTP "+r.status);
+    const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Unexpected quote response");
+    raw=d.quotes;
+   }catch(_){}
+   for(const symbol of chunk){
+    const v=raw.find(q=>q.symbol===symbol&&q.available&&["EQUITY","ETF"].includes(q.assetType));
+    if(v){
+     const positive=x=>typeof x==="number"&&Number.isFinite(x)&&x>0?x:null;
+     const low=positive(v.week52Low),high=positive(v.week52High),annual=positive(v.annualDividend),yieldPct=positive(v.dividendYieldPct);
+     if((low!==null&&high!==null&&high>=low)||annual!==null||yieldPct!==null){
+      state.watchlistFundamentals??={};
+      const old=state.watchlistFundamentals[symbol]||{};
+      state.watchlistFundamentals[symbol]={...old,...(low!==null&&high!==null&&high>=low?{week52Low:low,week52High:high}:{}),annualDividend:annual,dividendYieldPct:yieldPct,asof:new Date().toISOString(),source:"Charles Schwab"};details++;
+     }
+    }
+    let q=v?{price:v.lastPrice,previousClose:v.previousClose,asof:v.tradeTime,source:"Charles Schwab",quoteTime:v.quoteTime,realtime:v.realtime}:null;
+    const valid=q=>q&&Number(q.price)>0&&Number.isFinite(Date.parse(q.asof))&&Date.now()-Date.parse(q.asof)<=86400000&&Date.now()-Date.parse(q.asof)>=-300000;
+    if(!valid(q)){try{q=await fallbackQuote(symbol)}catch(_){q=null}}
+    if(valid(q)){storeMarketQuote(symbol,q);good++}else failed++;
+   }
+  }
+  if(good||details){await save();document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{watchlist:true}}))}
+  return {message:good+" quotes available · "+details+" fundamentals returned · "+failed+" quotes unavailable. Fundamentals require expanded Azure gateway."};
+ }finally{watchlistRefreshing=false}
+};
 const indexMap={"^GSPC":"$SPX","^DJI":"$DJI","^IXIC":"$COMPX"};
 window.marketIndexRefresh=async(id)=>{
  const selected=id?[id]:Object.keys(indexMap),statusEl=el("dashboardIndexStatus");if(statusEl)statusEl.textContent="Testing Schwab index symbols…";
