@@ -158,22 +158,27 @@ async function schwabBatch(symbols){
 }
 const eodExplicit=s=>/^[A-Z0-9][A-Z0-9.-]{0,14}\.(OL|US)$/.test(s);
 function eodSymbol(s){return state.quoteProviderOverrides?.[s]|| (eodExplicit(s)?s:null)}
+function showEodUsage(d){
+ const elUsage=el("eod-usage"),u=d.usage;if(!elUsage)return;
+ elUsage.textContent=u?.scope==="account-wide"?"EODHD account credits: "+u.attempts+" / "+u.limit+" · "+u.remaining+" remaining · UTC "+u.day+" · includes outside requests":u?.scope==="unavailable"?u.error:"Azure process requests: "+(u?.attempts??"—")+" / "+(u?.limit??"—")+" · excludes external requests and restarts";
+}
+async function eodBatch(symbols){
+ const mapped=symbols.map(symbol=>({symbol,providerSymbol:eodSymbol(symbol)}));
+ if(mapped.some(({symbol,providerSymbol})=>!providerSymbol||!eodExplicit(providerSymbol)||(symbol.endsWith(".OL")!==providerSymbol.endsWith(".OL"))))throw Error("Invalid EODHD symbol or currency mapping");
+ const r=await fetch(schwabOrigin+"/api/eodhd/quotes?symbols="+encodeURIComponent([...new Set(mapped.map(m=>m.providerSymbol))].join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
+ const d=await r.json();if(!r.ok||d.source!=="EODHD")throw Error(d.error||"EODHD HTTP "+r.status);showEodUsage(d);
+ return mapped.map(({symbol,providerSymbol})=>{const q=d.quotes?.find(q=>q.symbol===providerSymbol),expected=providerSymbol.endsWith(".OL")?"NOK":"USD";return q?.available&&q.currency===expected&&q.price>0?{...q,symbol,ok:true,providerSymbol}:{symbol,ok:false,error:q?.error||"No matching EODHD quote"}});
+}
 async function eodQuote(symbol,providerSymbol=eodSymbol(symbol)){
- if(!providerSymbol||!eodExplicit(providerSymbol))throw Error("Choose an explicit EODHD .OL or .US symbol");
- const expected=providerSymbol.endsWith(".OL")?"NOK":"USD";
- if((symbol.endsWith(".OL")?"NOK":"USD")!==expected)throw Error("Currency mismatch");
- const r=await fetch(schwabOrigin+"/api/eodhd/quotes?symbols="+encodeURIComponent(providerSymbol),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(30000)});
- const d=await r.json();if(!r.ok)throw Error(d.error||"EODHD HTTP "+r.status);
- const q=d.quotes?.find(q=>q.symbol===providerSymbol);
- if(d.source!=="EODHD"||!q?.available||q.currency!==expected||!(q.price>0))throw Error(q?.error||"No matching EODHD quote");
- const usage=el("eod-usage");if(usage)usage.textContent="Azure process requests: "+d.usage.attempts+" / "+d.usage.limit+" today. "+(q.cacheHit?"Cached quote.":"Provider request.")+" External calls and restarts not counted.";
- return {...q,symbol,ok:true,providerSymbol};
+ if(providerSymbol!==eodSymbol(symbol))throw Error("Invalid EODHD mapping");
+ const q=(await eodBatch([symbol]))[0];if(!q.ok)throw Error(q.error);return q;
 }
 window.marketEodQuote=eodQuote;
-const ep=document.createElement("div");ep.className="card";ep.innerHTML='<h2>EODHD · international and OTC quote mapping</h2><p>Four Oslo holdings are mapped automatically. To prefer EODHD for a US holding or watchlist ticker, enter its exact .US provider symbol. Only same-symbol US mappings are accepted to avoid identity mistakes.</p><div class="formgrid"><label>App ticker<input id="eod-local" placeholder="COSH"></label><label>EODHD symbol<input id="eod-provider" placeholder="COSH.US"></label></div><div class="actions"><button class="btn secondary" id="eod-set">Save mapping</button><button class="btn secondary" id="eod-remove">Remove mapping</button><button class="btn secondary" id="eod-test">Test quote</button></div><p id="eod-usage" role="status">Azure v7 deployment and EODHD_API_KEY required.</p>';
+const ep=document.createElement("div");ep.className="card";ep.innerHTML='<h2>EODHD · international and OTC quote mapping</h2><p>Four Oslo holdings are mapped automatically. To prefer EODHD for a US holding or watchlist ticker, enter its exact .US provider symbol. Only same-symbol US mappings are accepted to avoid identity mistakes.</p><div class="formgrid"><label>App ticker<input id="eod-local" placeholder="COSH"></label><label>EODHD symbol<input id="eod-provider" placeholder="COSH.US"></label></div><div class="actions"><button class="btn secondary" id="eod-set">Save mapping</button><button class="btn secondary" id="eod-remove">Remove mapping</button><button class="btn secondary" id="eod-test">Test quote</button><button class="btn secondary" id="eod-check-usage">Check API credits</button></div><p id="eod-usage" role="status">Azure v7 deployment and EODHD_API_KEY required.</p>';
 el("live-prices").append(ep);
 el("eod-set").onclick=async()=>{const a=el("eod-local").value.trim().toUpperCase(),b=el("eod-provider").value.trim().toUpperCase();if(!/^[A-Z][A-Z0-9.-]{0,14}$/.test(a)||b!==a+".US")return alert("Use matching US ticker and .US provider symbol.");state.quoteProviderOverrides??={};state.quoteProviderOverrides[a]=b;await save();toast("EODHD preferred for "+a)};
 el("eod-remove").onclick=async()=>{delete (state.quoteProviderOverrides||{})[el("eod-local").value.trim().toUpperCase()];await save();toast("Mapping removed")};
+el("eod-check-usage").onclick=async()=>{try{const r=await fetch(schwabOrigin+"/api/eodhd/quotes?usage=true",{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(20000)});const d=await r.json();if(!r.ok)throw Error(d.error||"HTTP "+r.status);showEodUsage(d)}catch(e){el("eod-usage").textContent=e.message}};
 el("eod-test").onclick=async()=>{try{const b=el("eod-provider").value.trim().toUpperCase(),q=await eodQuote(b,b);el("eod-usage").textContent+=" "+q.symbol+": "+q.price+" "+q.currency+" · "+q.asof+" · volume "+(q.totalVolume??"—");}catch(e){el("eod-usage").textContent=e.message}};
 async function fallbackQuote(symbol){
  if(eodSymbol(symbol))return eodQuote(symbol);
@@ -229,6 +234,7 @@ async function refreshPortfolioPrices(ss){
   for(let i=0;i<ss.length&&!stopRequested;i+=20){
    const chunk=ss.slice(i,i+20);status("Schwab batch "+(i+1)+"–"+(i+chunk.length)+" of "+ss.length);
    let received=[];try{const us=chunk.filter(s=>!eodSymbol(s));if(us.length)received=await schwabBatch(us)}catch(e){status(e.message+"; trying Finnhub fallback.")}
+   const foreign=chunk.filter(s=>eodSymbol(s));if(foreign.length){try{received.push(...await eodBatch(foreign))}catch(e){received.push(...foreign.map(symbol=>({symbol,ok:false,error:e.message})))}}
    for(const symbol of chunk){
     if(stopRequested)break;
     let q=received.find(q=>q.symbol===symbol);
@@ -255,7 +261,7 @@ window.marketRefreshWatchlistQuotes=async input=>{
  watchlistRefreshing=true;let good=0,details=0,failed=0,schwabError=null;const missing=[],diagnostics=[];
  try{
   // Qualified symbols are Schwab-only diagnostics, never USD portfolio quotes.
-  for(const symbol of eodTargets){try{const q=await eodQuote(symbol);if(!storeMarketQuote(symbol,q))throw Error("Quote stale or invalid");good++;}catch(e){failed++;diagnostics.push(symbol+": "+e.message)}}
+  if(eodTargets.length){try{for(const q of await eodBatch(eodTargets)){if(q.ok&&storeMarketQuote(q.symbol,q))good++;else{failed++;diagnostics.push(q.symbol+": "+(q.error||"Quote stale or invalid"))}}}catch(e){failed+=eodTargets.length;diagnostics.push("EODHD: "+e.message)}}
   for(const symbol of international){
    try{
     const response=await fetch(schwabOrigin+"/api/schwab/quotes?fundamentals=true&symbols="+encodeURIComponent(symbol),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
