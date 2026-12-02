@@ -93,16 +93,16 @@ route("schwabAccounts","GET","accounts",async()=>{
 route("schwabQuotes","GET","quotes",async req=>{
  const input=req.query.get("symbols")||"AAPL,SPY,VAW,SCHD";
  const symbols=[...new Set(input.split(",").map(x=>x.trim().toUpperCase()))];
- if(!symbols.length||symbols.length>20||symbols.some(x=>! /^(?:[A-Z$][A-Z0-9.$/-]{0,15})$/.test(x)))throw error(400,"Provide 1–20 valid comma-separated symbols.");
+ if(!symbols.length||symbols.length>20||symbols.some(x=>! /^(?:[A-Z$][A-Z0-9.$/-]{0,15}|[A-Z][A-Z0-9.-]{0,14}:[A-Z0-9]{4})$/.test(x)))throw error(400,"Provide 1–20 valid comma-separated symbols.");
  const query=new URLSearchParams({symbols:symbols.join(","),fields:req.query.get("fundamentals")==="true"?"quote,reference,regular,fundamental":"quote,reference,regular",indicative:"false"});
  const data=await provider("/marketdata/v1/quotes?"+query.toString());
  if(!data||typeof data!=="object"||Array.isArray(data))throw error(502,"Unexpected Schwab quote response.");
  const quotes=symbols.map(symbol=>{
-  const v=data[symbol];if(!v||!v.quote)return {symbol,available:false};
+  const v=data[symbol];if(!v||!v.quote)return {symbol,available:false,error:"Schwab returned no matching quote",returnedSymbols:Object.keys(data).filter(k=>k!=="errors").slice(0,20)};
   const q=v.quote,r=v.regular||{},ref=v.reference||{},f=v.fundamental||{};
   const n=x=>typeof x==="number"&&Number.isFinite(x)?x:null;
   const time=x=>Number.isFinite(x)&&x>0&&x<8640000000000000?new Date(x).toISOString():null;
-  return {symbol,available:true,description:ref.description||null,assetType:v.assetMainType||null,exchange:ref.exchangeName||ref.exchange||null,realtime:typeof v.realtime==="boolean"?v.realtime:null,lastPrice:n(q.lastPrice),previousClose:n(q.closePrice),bid:n(q.bidPrice),ask:n(q.askPrice),netChange:n(q.netChange),netPercentChange:n(q.netPercentChange),tradeTime:time(q.tradeTime),quoteTime:time(q.quoteTime),regularMarketLastPrice:n(r.regularMarketLastPrice),regularMarketTradeTime:time(r.regularMarketTradeTime),totalVolume:n(q.totalVolume),week52High:n(q["52WeekHigh"]),week52Low:n(q["52WeekLow"]),annualDividend:n(f.divAmount),dividendYieldPct:n(f.divYield)};
+  return {symbol,available:true,description:ref.description||null,providerSymbol:v.symbol||ref.symbol||symbol,currency:ref.currency||q.currency||v.currency||null,assetType:v.assetMainType||null,exchange:ref.exchangeName||ref.exchange||null,realtime:typeof v.realtime==="boolean"?v.realtime:null,lastPrice:n(q.lastPrice),previousClose:n(q.closePrice),bid:n(q.bidPrice),ask:n(q.askPrice),netChange:n(q.netChange),netPercentChange:n(q.netPercentChange),tradeTime:time(q.tradeTime),quoteTime:time(q.quoteTime),regularMarketLastPrice:n(r.regularMarketLastPrice),regularMarketTradeTime:time(r.regularMarketTradeTime),totalVolume:n(q.totalVolume),week52High:n(q["52WeekHigh"]),week52Low:n(q["52WeekLow"]),annualDividend:n(f.divAmount),dividendYieldPct:n(f.divYield)};
  });
  return json(200,{source:"Charles Schwab Market Data",retrievedAt:new Date().toISOString(),quotes});
 });
