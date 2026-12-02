@@ -177,33 +177,45 @@ app.http("metalPreviousClose",{
 });
 
 
- // EODHD read-only quote endpoint. Process-local cache and budget; not a durable global quota.
- const eodCache=new Map(),eodPending=new Map();let eodDay="",eodCalls=0;
+
+ // EODHD: account-wide quota from provider, batched cache misses, serialized per process.
+ const eodCache=new Map();let eodQueue=Promise.resolve();
+ async function eodUsage(key){
+  const u=new URL("https://eodhd.com/api/user");u.searchParams.set("api_token",key);u.searchParams.set("fmt","json");
+  const r=await fetch(u,{signal:AbortSignal.timeout(10000),headers:{Accept:"application/json"}});
+  if(!r.ok)throw Error("EODHD usage HTTP "+r.status);
+  const d=await r.json(),day=new Date().toISOString().slice(0,10),date=String(d.apiRequestsDate||"").slice(0,10),used=Number(d.apiRequests),limit=Number(d.dailyRateLimit);
+  if(d.apiRequests==null||d.dailyRateLimit==null||!Number.isSafeInteger(used)||used<0||!Number.isSafeInteger(limit)||limit<=0||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>day)throw Error("Invalid EODHD quota response");
+  const attempts=date===day?used:0;
+  return {day,attempts,limit,remaining:Math.max(0,limit-attempts),scope:"account-wide",source:"EODHD User API",asof:new Date().toISOString()};
+ }
+ function normalizeEod(d,symbol){
+  const positive=n=>typeof n==="number"&&Number.isFinite(n)&&n>0?n:null,t=Number(d?.timestamp)*1000;
+  if(d?.code!==symbol||!positive(d.close)||!Number.isFinite(t)||t>Date.now()+300000||t<Date.now()-7*86400000)return {symbol,available:false,error:"Invalid identity, price or timestamp"};
+  return {symbol,available:true,currency:symbol.endsWith(".OL")?"NOK":"USD",currencySource:"Explicit exchange mapping",price:d.close,previousClose:positive(d.previousClose),open:positive(d.open),high:positive(d.high),low:positive(d.low),totalVolume:typeof d.volume==="number"&&Number.isFinite(d.volume)&&d.volume>=0?d.volume:null,asof:new Date(t).toISOString(),source:"EODHD delayed / last available",fetchedAt:Date.now()};
+ }
  app.http("eodhdQuotes",{methods:["GET"],authLevel:"anonymous",route:"eodhd/quotes",handler:async(req)=>{
  try{
-  requireResearchOwner(req);
-  const key=process.env.EODHD_API_KEY;if(!key)return json(503,{error:"EODHD_API_KEY not configured"});
-  const symbols=[...new Set((req.query.get("symbols")||"").split(",").map(s=>s.trim().toUpperCase()))];
-  if(!symbols.length||symbols.length>20||symbols.some(s=>! /^[A-Z0-9][A-Z0-9.-]{0,14}\\.(OL|US)$/.test(s)))return json(400,{error:"Supply 1–20 explicit .OL or .US symbols"});
-  async function quote(symbol){
-   const day=new Date().toISOString().slice(0,10);if(day!==eodDay){eodDay=day;eodCalls=0;}
-   const old=eodCache.get(symbol);if(old&&Date.now()-old.fetchedAt<15*60000)return {...old,cacheHit:true};
-   if(eodPending.has(symbol))return await eodPending.get(symbol);
-   if(eodCalls>=20)return {symbol,available:false,error:"Process-local daily request budget reached"};
-   eodCalls++;
-   const task=(async()=>{try{
-    const u=new URL("https://eodhd.com/api/real-time/"+encodeURIComponent(symbol));u.searchParams.set("api_token",key);u.searchParams.set("fmt","json");
-    const response=await fetch(u,{signal:AbortSignal.timeout(15000),headers:{Accept:"application/json"}});
-    if(!response.ok)return {symbol,available:false,error:"EODHD HTTP "+response.status};
-    const d=await response.json(),positive=n=>typeof n==="number"&&Number.isFinite(n)&&n>0?n:null;
-    const t=Number(d.timestamp)*1000;
-    if(d.code!==symbol||!positive(d.close)||!Number.isFinite(t)||t>Date.now()+300000||t<Date.now()-7*86400000)return {symbol,available:false,error:"Invalid identity, price or timestamp"};
-    const q={symbol,available:true,currency:symbol.endsWith(".OL")?"NOK":"USD",currencySource:"Explicit exchange mapping",price:d.close,previousClose:positive(d.previousClose),open:positive(d.open),high:positive(d.high),low:positive(d.low),totalVolume:typeof d.volume==="number"&&Number.isFinite(d.volume)&&d.volume>=0?d.volume:null,asof:new Date(t).toISOString(),source:"EODHD delayed / last available",fetchedAt:Date.now()};
-    eodCache.set(symbol,q);return q;
-   }catch{return {symbol,available:false,error:"EODHD request unavailable"}}})();
-   eodPending.set(symbol,task);try{return await task}finally{eodPending.delete(symbol)}
-  }
-  const quotes=[];for(const symbol of symbols)quotes.push(await quote(symbol));
-  return json(200,{source:"EODHD",quotes,usage:{day:eodDay,attempts:eodCalls,limit:20,scope:"process-local; excludes external requests and resets on restart"}});
+  requireResearchOwner(req);const key=process.env.EODHD_API_KEY;if(!key)return json(503,{error:"EODHD_API_KEY not configured"});
+  const usageOnly=req.query.get("usage")==="true",symbols=usageOnly?[]:[...new Set((req.query.get("symbols")||"").split(",").map(s=>s.trim().toUpperCase()))];
+  if(!usageOnly&&(!symbols.length||symbols.length>20||symbols.some(s=>! /^[A-Z0-9][A-Z0-9.-]{0,14}\.(OL|US)$/.test(s))))return json(400,{error:"Supply 1–20 explicit .OL or .US symbols"});
+  const work=async()=>{
+   const results=new Map(),missing=[];for(const symbol of symbols){const old=eodCache.get(symbol);if(old&&Date.now()-old.fetchedAt<15*60000)results.set(symbol,{...old,cacheHit:true});else missing.push(symbol)}
+   let usage;try{usage=await eodUsage(key)}catch{usage={scope:"unavailable",attempts:null,limit:null,remaining:null,error:"Provider quota unavailable; new requests paused"}}
+   const batch=missing.slice(0,usage.remaining??0);
+   for(const symbol of missing.slice(batch.length))results.set(symbol,{symbol,available:false,error:usage.error||"Account daily credit limit reached"});
+   if(batch.length){
+    try{
+     const u=new URL("https://eodhd.com/api/real-time/"+encodeURIComponent(batch[0]));if(batch.length>1)u.searchParams.set("s",batch.slice(1).join(","));u.searchParams.set("api_token",key);u.searchParams.set("fmt","json");
+     const response=await fetch(u,{signal:AbortSignal.timeout(15000),headers:{Accept:"application/json"}});
+     if(!response.ok)throw Object.assign(Error("EODHD HTTP "+response.status),{safe:true});
+     const d=await response.json(),rows=Array.isArray(d)?d:[d];
+     for(const symbol of batch){const q=normalizeEod(rows.find(v=>v?.code===symbol),symbol);results.set(symbol,q);if(q.available)eodCache.set(symbol,q)}
+    }catch(e){for(const symbol of batch)results.set(symbol,{symbol,available:false,error:e.safe?e.message:"EODHD request unavailable"})}
+    try{usage=await eodUsage(key)}catch{usage={scope:"unavailable",attempts:null,limit:null,remaining:null,error:"Post-request provider quota unavailable"}}
+   }
+   return json(200,{source:"EODHD",quotes:symbols.map(s=>results.get(s)),usage});
+  };
+  const task=eodQueue.then(work);eodQueue=task.catch(()=>{});return await task;
  }catch(e){return json(e.status||502,{error:e.status?e.message:"EODHD request unavailable"})}
  }});
