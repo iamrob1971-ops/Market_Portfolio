@@ -212,7 +212,7 @@ const holdingColumnDefs=[
  
  ["account","Account"],["ticker","Ticker"],["shares","Shares"],
  ["last","Last Price"],["broker","Broker Price"],["previous","Previous Close"],
- ["change","Day Change"],["positionDay","Position Day Change"],
+ ["change","Day Change"],["positionDay","Position Day Change (USD)"],
  ["value","Market Value"],["basis","Basis"],["pnl","Unrealized P&L"],
  ["source","Price Source"],["action","Action"]
 ,["volume","Volume"],["open","Day Open"],["high","Day High"],["low","Day Low"]];
@@ -252,12 +252,13 @@ function sortedHoldings(rows){
 }
 function holdingsTable(headers,rows){
  let html=table(headers,rows);
+ for(const [key,heading] of holdingColumnDefs)if(holdingNumericColumns.has(key))html=html.replace("<th>"+esc(heading)+"</th>",'<th class="num">'+esc(heading)+"</th>");
  for(const [heading,key] of Object.entries(holdingsSortColumns)){
   const active=holdingsSort.key===key;
   const direction=active?holdingsSort.direction:null;
   const indicator=active?(direction==="asc"?" ▲":" ▼"):" ⇅";
   const accessibility=active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'';
-  html=html.replace("<th>"+heading+"</th>",'<th'+accessibility+'><button type="button" class="holdings-sort" data-holdings-sort="'+key+'" aria-label="Sort by '+heading+'">'+heading+indicator+'</button></th>');
+  html=html.replace((holdingNumericColumns.has(key)?'<th class="num">':"<th>")+esc(heading)+"</th>",'<th'+(holdingNumericColumns.has(key)?' class="num"':'')+accessibility+'><button type="button" class="holdings-sort" data-holdings-sort="'+key+'" aria-label="Sort by '+heading+'">'+heading+indicator+'</button></th>');
  }
  return html;
 }
@@ -469,7 +470,7 @@ function renderDashboardHoldings(){
   ribbon.replaceChildren();ribbon.hidden=!matches.length;
   if(matches.length){
    const cap=document.createElement("span");cap.className="summary-caption";cap.textContent="FILTERED TOTALS · "+matches.length+" holdings"+(matchedHoldings.some(foreignHolding)?" · USD equivalents":"");ribbon.append(cap);
-   for(const [key,label] of [["change","Day change"],["positionDay","Position day change"],["value","Market value"],["pnl","Unrealized P&L"]]){
+   for(const [key,label] of [["change","Day change"],["positionDay","Position day change (USD)"],["value","Market value"],["pnl","Unrealized P&L"]]){
     const item=document.createElement("span");item.className="summary-item";
     if(key==="change"||key==="positionDay")item.title=dayTitle;
     const name=document.createElement("span");name.className="summary-label";name.textContent=label;
@@ -478,11 +479,12 @@ function renderDashboardHoldings(){
    }
   }
  }
- const tableEl=host.querySelector("table");if(tableEl&&matches.length){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=["change","positionDay","value","pnl"].includes(key)?display(key):content[key]||"";tdEl.className=tone(key);if(key==="change"||key==="positionDay")tdEl.title=dayTitle;tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
+ const tableEl=host.querySelector("table");if(tableEl&&matches.length){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=["change","positionDay","value","pnl"].includes(key)?display(key):content[key]||"";tdEl.className=(holdingNumericColumns.has(key)?"num ":"")+tone(key);if(key==="change"||key==="positionDay")tdEl.title=dayTitle;tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
  if(counter)counter.textContent=matches.length+" matching holdings"+(!dashboardHoldingsExpanded&&matches.length>12?" · showing first 12":"");
  if(more){more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length}
 }
 
+const holdingNumericColumns=new Set(["shares","last","broker","previous","change","positionDay","value","basis","pnl","volume","open","high","low"]);
 function renderHoldingTable(rows){
  const visibleHoldingColumns=new Set(holdingColumns());
  const visibleHoldingsHeaders=holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([,title])=>title);
@@ -500,7 +502,7 @@ function renderHoldingTable(rows){
     broker:h.brokerPriceMissing?"—":currencyMoney(h.price,h.currency||"USD"),
     previous:prior>0?currencyMoney(prior,h.currency||"USD"):"—",
     change:prior>0&&price!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+currencyMoney(price-prior,h.currency||"USD")+' ('+pct((price-prior)/prior*100)+')</span>':"—",
-    positionDay:prior>0&&price!=null&&fxFor(h)!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+money(toUSD(h,(price-prior)*h.quantity))+'</span>':"—",
+    positionDay:prior>0&&price!=null&&fxFor(h)!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+holdingAmount(h,toUSD(h,(price-prior)*h.quantity),(price-prior)*h.quantity)+'</span>':"—",
     value:holdingAmount(h,v,estimatedNativeValue(h)),
     basis:holdingAmount(h,basisUSD(h),h.basis),
     pnl:p==null?"—":'<span class="'+(p>=0?"positive":"negative")+'">'+holdingAmount(h,p,estimatedNativeValue(h)==null||h.basis==null?null:estimatedNativeValue(h)-h.basis)+'</span>',
@@ -508,7 +510,7 @@ function renderHoldingTable(rows){
     source:q?esc(q.source||'Market data')+' · '+esc(new Date(q.asof).toLocaleString()):esc(h.quoteSource||"Recorded"),
     action:["snaptrade","schwab"].includes(h.source)?"Synced":b("deleteHolding",h.id,"Delete")
   };
-  return '<tr data-holding-id="'+esc(h.id)+'">'+holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([key])=>td(cell[key])).join("")+'</tr>';
+  return '<tr data-holding-id="'+esc(h.id)+'">'+holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([key])=>td(cell[key],holdingNumericColumns.has(key)?"num":"")).join("")+'</tr>';
  }));
 }
 function coveredDailyChange(rows){
