@@ -145,7 +145,7 @@ function storeMarketQuote(symbol,q){
  if(!(Number(q.price)>0)||!Number.isFinite(age)||age< -300000||age>24*3600000)return false;
  const previous=state.marketQuotes[symbol];
  if(previous?.asof&&Date.parse(previous.asof)>Date.parse(q.asof))return false;
- state.marketQuotes[symbol]={price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,totalVolume:q.totalVolume??null,fetchedAt:new Date().toISOString()};
+ state.marketQuotes[symbol]={price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,totalVolume:q.totalVolume??null,currency:q.currency||"USD",open:q.open??null,high:q.high??null,low:q.low??null,fetchedAt:new Date().toISOString()};
  return true;
 }
 const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
@@ -153,9 +153,29 @@ async function schwabBatch(symbols){
  const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
  if(!r.ok)throw Error("Schwab HTTP "+r.status);
  const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Invalid Schwab response");
- return d.quotes.filter(q=>q.available&&["EQUITY","ETF"].includes(q.assetType)&&Number(q.lastPrice)>0&&Number.isFinite(Date.parse(q.tradeTime))&&Date.now()-Date.parse(q.tradeTime)<=86400000&&Date.now()-Date.parse(q.tradeTime)>=-300000).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
+ return d.quotes.filter(q=>q.available&&["EQUITY","ETF"].includes(q.assetType)&&Number(q.lastPrice)>0&&Number.isFinite(Date.parse(q.tradeTime))&&Date.now()-Date.parse(q.tradeTime)<=86400000&&Date.now()-Date.parse(q.tradeTime)>=-300000).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
 }
+const eodExplicit=s=>/^[A-Z0-9][A-Z0-9.-]{0,14}\.(OL|US)$/.test(s);
+function eodSymbol(s){return state.quoteProviderOverrides?.[s]|| (eodExplicit(s)?s:null)}
+async function eodQuote(symbol,providerSymbol=eodSymbol(symbol)){
+ if(!providerSymbol||!eodExplicit(providerSymbol))throw Error("Choose an explicit EODHD .OL or .US symbol");
+ const expected=providerSymbol.endsWith(".OL")?"NOK":"USD";
+ if((symbol.endsWith(".OL")?"NOK":"USD")!==expected)throw Error("Currency mismatch");
+ const r=await fetch(schwabOrigin+"/api/eodhd/quotes?symbols="+encodeURIComponent(providerSymbol),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(30000)});
+ const d=await r.json();if(!r.ok)throw Error(d.error||"EODHD HTTP "+r.status);
+ const q=d.quotes?.find(q=>q.symbol===providerSymbol);
+ if(d.source!=="EODHD"||!q?.available||q.currency!==expected||!(q.price>0))throw Error(q?.error||"No matching EODHD quote");
+ const usage=el("eod-usage");if(usage)usage.textContent="Azure process requests: "+d.usage.attempts+" / "+d.usage.limit+" today. "+(q.cacheHit?"Cached quote.":"Provider request.")+" External calls and restarts not counted.";
+ return {...q,symbol,ok:true,providerSymbol};
+}
+window.marketEodQuote=eodQuote;
+const ep=document.createElement("div");ep.className="card";ep.innerHTML='<h2>EODHD · international and OTC quote mapping</h2><p>Four Oslo holdings are mapped automatically. To prefer EODHD for a US holding or watchlist ticker, enter its exact .US provider symbol. Only same-symbol US mappings are accepted to avoid identity mistakes.</p><div class="formgrid"><label>App ticker<input id="eod-local" placeholder="COSH"></label><label>EODHD symbol<input id="eod-provider" placeholder="COSH.US"></label></div><div class="actions"><button class="btn secondary" id="eod-set">Save mapping</button><button class="btn secondary" id="eod-remove">Remove mapping</button><button class="btn secondary" id="eod-test">Test quote</button></div><p id="eod-usage" role="status">Azure v7 deployment and EODHD_API_KEY required.</p>';
+el("live-prices").append(ep);
+el("eod-set").onclick=async()=>{const a=el("eod-local").value.trim().toUpperCase(),b=el("eod-provider").value.trim().toUpperCase();if(!/^[A-Z][A-Z0-9.-]{0,14}$/.test(a)||b!==a+".US")return alert("Use matching US ticker and .US provider symbol.");state.quoteProviderOverrides??={};state.quoteProviderOverrides[a]=b;await save();toast("EODHD preferred for "+a)};
+el("eod-remove").onclick=async()=>{delete (state.quoteProviderOverrides||{})[el("eod-local").value.trim().toUpperCase()];await save();toast("Mapping removed")};
+el("eod-test").onclick=async()=>{try{const b=el("eod-provider").value.trim().toUpperCase(),q=await eodQuote(b,b);el("eod-usage").textContent+=" "+q.symbol+": "+q.price+" "+q.currency+" · "+q.asof+" · volume "+(q.totalVolume??"—");}catch(e){el("eod-usage").textContent=e.message}};
 async function fallbackQuote(symbol){
+ if(eodSymbol(symbol))return eodQuote(symbol);
  const key=el("fh-key")?.value.trim();
  const wait=Math.max(0,1500-(Date.now()-lastStart));if(wait)await delay(wait);lastStart=Date.now();
  let r;
@@ -177,10 +197,10 @@ async function refreshTicker(symbol){
  const buttons=[...document.querySelectorAll("[data-refresh-ticker]")].filter(b=>b.dataset.refreshTicker===symbol);
  singleRefreshing=true;buttons.forEach(b=>b.disabled=true);
  try{
-  let q;try{q=(await schwabBatch([symbol])).find(q=>q.symbol===symbol)}catch{}
+  let q;if(eodSymbol(symbol))q=await eodQuote(symbol);else try{q=(await schwabBatch([symbol])).find(q=>q.symbol===symbol)}catch{}
   if(!q)q=await fallbackQuote(symbol);
   if(!storeMarketQuote(symbol,q)){toast(symbol+": quote stale or saved quote newer.");return}
-  await save();toast(symbol+" updated: "+money(q.price)+" · "+q.source);
+  await save();toast(symbol+" updated: "+currencyMoney(q.price,q.currency||"USD")+" · "+q.source);
   document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{symbol}}));
  }catch(e){toast(symbol+": "+e.message)}finally{singleRefreshing=false;buttons.forEach(b=>b.disabled=false)}
 }
@@ -190,11 +210,11 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-refresh-ti
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const textStatus=(completed,total,good,failed,detail)=>status(completed+" of "+total+" tickers checked · "+good+" prices · "+failed+" unavailable"+(detail?" · "+detail:""));
 el("fh-stop").onclick=()=>{stopRequested=true;status("Stop requested. Completing the active request, then displaying retrieved quotes.")};
-const changeText=q=>q.ok&&Number.isFinite(q.previousClose)&&q.previousClose>0?M(q.price-q.previousClose)+" ("+((q.price-q.previousClose)/q.previousClose*100).toFixed(2)+"%)":"—";
+const changeText=q=>q.ok&&Number.isFinite(q.previousClose)&&q.previousClose>0?currencyMoney(q.price-q.previousClose,q.currency||"USD")+" ("+((q.price-q.previousClose)/q.previousClose*100).toFixed(2)+"%)":"—";
 function showQuotePreview(){
  let good=quotes.filter(q=>q.ok).length,bad=quotes.length-good;
  el("fh-table").className="tablewrap";
- el("fh-table").innerHTML='<table><thead><tr><th>Use</th><th>Symbol</th><th>Current / last</th><th>Previous close</th><th>Change</th><th>Quote timestamp</th><th>Status</th></tr></thead><tbody>'+quotes.map(q=>'<tr><td>'+(q.ok?'<input style="width:auto" type="checkbox" data-sym="'+E(q.symbol)+'" checked>':'—')+'</td><td>'+E(q.symbol)+'</td><td>'+(q.ok?M(q.price):'—')+'</td><td>'+(q.ok&&q.previousClose>0?M(q.previousClose):'—')+'</td><td>'+changeText(q)+'</td><td>'+E(q.asof||'—')+'</td><td>'+E(q.error||(q.source||"Unknown source")+(q.realtime===true?" · real-time feed":q.realtime===false?" · delayed feed":""))+'</td></tr>').join("")+'</tbody></table>';
+ el("fh-table").innerHTML='<table><thead><tr><th>Use</th><th>Symbol</th><th>Current / last</th><th>Previous close</th><th>Change</th><th>Quote timestamp</th><th>Status</th></tr></thead><tbody>'+quotes.map(q=>'<tr><td>'+(q.ok?'<input style="width:auto" type="checkbox" data-sym="'+E(q.symbol)+'" checked>':'—')+'</td><td>'+E(q.symbol)+'</td><td>'+(q.ok?currencyMoney(q.price,q.currency||"USD"):'—')+'</td><td>'+(q.ok&&q.previousClose>0?currencyMoney(q.previousClose,q.currency||"USD"):'—')+'</td><td>'+changeText(q)+'</td><td>'+E(q.asof||'—')+'</td><td>'+E(q.error||(q.source||"Unknown source")+(q.realtime===true?" · real-time feed":q.realtime===false?" · delayed feed":""))+'</td></tr>').join("")+'</tbody></table>';
  el("fh-apply").disabled=!good;
  textStatus(quotes.length,refreshTargetCount,good,bad,stopRequested?"Stopped early; available results shown":"Review retrieved prices before applying");
 }
@@ -207,7 +227,7 @@ async function refreshPortfolioPrices(ss){
  try{
   for(let i=0;i<ss.length&&!stopRequested;i+=20){
    const chunk=ss.slice(i,i+20);status("Schwab batch "+(i+1)+"–"+(i+chunk.length)+" of "+ss.length);
-   let received=[];try{received=await schwabBatch(chunk)}catch(e){status(e.message+"; trying Finnhub fallback.")}
+   let received=[];try{const us=chunk.filter(s=>!eodSymbol(s));if(us.length)received=await schwabBatch(us)}catch(e){status(e.message+"; trying Finnhub fallback.")}
    for(const symbol of chunk){
     if(stopRequested)break;
     let q=received.find(q=>q.symbol===symbol);
@@ -222,17 +242,19 @@ async function refreshPortfolioPrices(ss){
   showQuotePreview();status(accepted+" prices updated · "+quotes.filter(q=>q.ok&&q.source==="Charles Schwab").length+" Schwab · "+quotes.filter(q=>q.ok&&q.source!=="Charles Schwab").length+" fallback · "+quotes.filter(q=>!q.ok).length+" unavailable · "+((performance.now()-started)/1000).toFixed(1)+"s · "+new Date().toLocaleTimeString()+". Broker snapshots unchanged.");toast(accepted+" market prices updated.");
  }catch(e){status("Refresh failed: "+e.message);toast(e.message)}finally{busy=false;el("fh-refresh").disabled=false;el("fh-stop").disabled=true}
 }
-el("fh-refresh").onclick=()=>{const max=el("fh-max").value;void refreshPortfolioPrices(max==="all"?symbols():symbols().slice(0,Number(max)))};
-window.marketPortfolioRefreshPrices=()=>refreshPortfolioPrices(symbols());
+el("fh-refresh").onclick=()=>{const max=el("fh-max").value;void refreshPortfolioPrices(max==="all"?allQuoteSymbols():allQuoteSymbols().slice(0,Number(max)))};
+const allQuoteSymbols=()=>[...new Set([...symbols(),...holdings().filter(h=>h.kind!=="money"&&h.currency==="NOK").map(holdingQuoteKey).filter(Boolean)])];
+window.marketPortfolioRefreshPrices=()=>refreshPortfolioPrices(allQuoteSymbols());
 window.marketSchwabBatch=schwabBatch;
 let watchlistRefreshing=false;
 window.marketRefreshWatchlistQuotes=async input=>{
  if(watchlistRefreshing||busy||singleRefreshing)return {message:"Another quote refresh is running."};
  const allTargets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}(?::[A-Z0-9]{4})?$/.test(s)).slice(0,20);
- const targets=allTargets.filter(s=>!s.includes(":")),international=allTargets.filter(s=>s.includes(":"));
+ const targets=allTargets.filter(s=>!s.includes(":")&&!eodSymbol(s)),international=allTargets.filter(s=>s.includes(":")),eodTargets=allTargets.filter(s=>!s.includes(":")&&eodSymbol(s));
  watchlistRefreshing=true;let good=0,details=0,failed=0,schwabError=null;const missing=[],diagnostics=[];
  try{
   // Qualified symbols are Schwab-only diagnostics, never USD portfolio quotes.
+  for(const symbol of eodTargets){try{const q=await eodQuote(symbol);if(!storeMarketQuote(symbol,q))throw Error("Quote stale or invalid");good++;}catch(e){failed++;diagnostics.push(symbol+": "+e.message)}}
   for(const symbol of international){
    try{
     const response=await fetch(schwabOrigin+"/api/schwab/quotes?fundamentals=true&symbols="+encodeURIComponent(symbol),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
@@ -263,7 +285,7 @@ window.marketRefreshWatchlistQuotes=async input=>{
      }
     }
     if(!v||!(Number(v.week52Low)>0&&Number(v.week52High)>=Number(v.week52Low))||!(Number(v.annualDividend)>0||Number(v.dividendYieldPct)>0))missing.push(symbol);
-    let q=v?{price:v.lastPrice,previousClose:v.previousClose,asof:v.tradeTime,source:"Charles Schwab",quoteTime:v.quoteTime,realtime:v.realtime}:null;
+    let q=v?{price:v.lastPrice,previousClose:v.previousClose,asof:v.tradeTime,source:"Charles Schwab",quoteTime:v.quoteTime,realtime:v.realtime,totalVolume:v.totalVolume,open:v.open,high:v.high,low:v.low}:null;
     const valid=q=>q&&Number(q.price)>0&&Number.isFinite(Date.parse(q.asof))&&Date.now()-Date.parse(q.asof)<=86400000&&Date.now()-Date.parse(q.asof)>=-300000;
     if(!valid(q)){try{q=await fallbackQuote(symbol)}catch(_){q=null}}
     if(valid(q)){storeMarketQuote(symbol,q);good++}else failed++;
