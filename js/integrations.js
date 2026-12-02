@@ -228,9 +228,20 @@ window.marketSchwabBatch=schwabBatch;
 let watchlistRefreshing=false;
 window.marketRefreshWatchlistQuotes=async input=>{
  if(watchlistRefreshing||busy||singleRefreshing)return {message:"Another quote refresh is running."};
- const targets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}$/.test(s)).slice(0,20);
- watchlistRefreshing=true;let good=0,details=0,failed=0,schwabError=null;const missing=[];
+ const allTargets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}(?::[A-Z0-9]{4})?$/.test(s)).slice(0,20);
+ const targets=allTargets.filter(s=>!s.includes(":")),international=allTargets.filter(s=>s.includes(":"));
+ watchlistRefreshing=true;let good=0,details=0,failed=0,schwabError=null;const missing=[],diagnostics=[];
  try{
+  // Qualified symbols are Schwab-only diagnostics, never USD portfolio quotes.
+  for(const symbol of international){
+   try{
+    const response=await fetch(schwabOrigin+"/api/schwab/quotes?fundamentals=true&symbols="+encodeURIComponent(symbol),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
+    const d=await response.json();if(!response.ok)throw Error("HTTP "+response.status+" "+String(d.error||""));
+    const v=d.quotes?.find(q=>q.symbol===symbol);
+    if(d.source!=="Charles Schwab Market Data"||!v?.available||!(Number(v.lastPrice)>0))throw Error((v?.error||"No usable Schwab quote")+(v?.returnedSymbols?.length?"; returned keys: "+v.returnedSymbols.join(", "):""));
+    state.internationalWatchlistQuotes??={};state.internationalWatchlistQuotes[symbol]={...v,retrievedAt:d.retrievedAt,source:"Charles Schwab (diagnostic)"};good++;diagnostics.push(symbol+": Schwab returned "+v.lastPrice+" "+(v.currency||"(currency unverified)")+" · "+(v.exchange||"exchange unverified"));
+   }catch(e){failed++;diagnostics.push(symbol+": "+String(e.message||e));}
+  }
   for(let i=0;i<targets.length;i+=20){
    const chunk=targets.slice(i,i+20);
    let raw=[];
@@ -259,7 +270,7 @@ window.marketRefreshWatchlistQuotes=async input=>{
    }
   }
   if(good||details){await save();document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{watchlist:true}}))}
-  return {message:good+" quotes available · "+details+" fundamentals returned · "+failed+" quotes unavailable."+(schwabError?" Schwab fundamentals request: "+schwabError+".":"")+(missing.length?" Missing range or dividend data: "+missing.join(", ")+".":"")};
+  return {message:good+" quotes available · "+details+" fundamentals returned · "+failed+" quotes unavailable."+(schwabError?" Schwab fundamentals request: "+schwabError+".":"")+(missing.length?" Missing range or dividend data: "+missing.join(", ")+".":"")+(diagnostics.length?" | "+diagnostics.join(" | "):"")};
  }finally{watchlistRefreshing=false}
 };
 const indexMap={"^GSPC":"$SPX","^DJI":"$DJI","^IXIC":"$COMPX"};
