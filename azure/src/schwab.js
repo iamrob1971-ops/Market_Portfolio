@@ -111,3 +111,33 @@ const out=document.getElementById("out");async function run(path,method="GET"){o
 document.getElementById("status").onclick=()=>run("status");document.getElementById("connect").onclick=()=>run("connect","POST");document.getElementById("accounts").onclick=()=>run("accounts");document.getElementById("quotes").onclick=()=>run("quotes?symbols=AAPL,SPY,VAW,SCHD");run("status");
 </script></html>`;
 route("schwabViewer","GET","view",async()=>({status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},body:page}));
+
+ // Read-only transaction preview. Resolve account hashes on server, never expose them.
+ route("schwabTransactionPreview","GET","transactions",async req=>{
+  const now=new Date(),today=now.toISOString().slice(0,10),start=req.query.get("start")||new Date(Date.now()-30*86400000).toISOString().slice(0,10),end=req.query.get("end")||today;
+  const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+  if(!valid(start)||!valid(end)||start>end||end>today||Date.parse(end)-Date.parse(start)>90*86400000)throw error(400,"Use valid UTC dates spanning no more than 90 days for preview.");
+  const allowed=["TRADE","RECEIVE_AND_DELIVER","DIVIDEND_OR_INTEREST","ACH_RECEIPT","ACH_DISBURSEMENT","CASH_RECEIPT","CASH_DISBURSEMENT","ELECTRONIC_FUND","WIRE_OUT","WIRE_IN","JOURNAL","MEMORANDUM","MARGIN_CALL","MONEY_MARKET","SMA_ADJUSTMENT"];
+  const type=req.query.get("type")||"DIVIDEND_OR_INTEREST";if(!allowed.includes(type))throw error(400,"Choose one supported Schwab transaction type.");
+  const account=req.query.get("account"),inventory=await provider("/trader/v1/accounts/accountNumbers");
+  if(!Array.isArray(inventory))throw error(502,"Unexpected account identifier response.");
+  const rows=inventory.filter(a=>typeof a.hashValue==="string"&&a.hashValue&&a.accountNumber!=null).map(a=>({hash:a.hashValue,last4:String(a.accountNumber).slice(-4),key:crypto.createHash("sha256").update("schwab:"+String(a.accountNumber)).digest("hex")}));
+  const selected=rows.filter(a=>!account||a.key===account);
+  if(account&&!selected.length)throw error(404,"Account not found.");
+  const accounts=[];
+  const n=v=>v==null?null:typeof v==="number"&&Number.isFinite(v)?v:typeof v==="string"&&/^-?\d+(?:\.\d+)?$/.test(v)?v:null;
+  const str=v=>v==null?null:String(v);
+  for(const a of selected){
+   const result={accountKey:a.key,maskedAccountNumber:"••••"+a.last4,transactions:[],error:null};
+   try{
+    const query=new URLSearchParams({startDate:start+"T00:00:00.000Z",endDate:end===today?now.toISOString():end+"T23:59:59.999Z",types:type});
+    const data=await provider("/trader/v1/accounts/"+encodeURIComponent(a.hash)+"/transactions?"+query.toString());
+    if(!Array.isArray(data))throw error(502,"Unexpected transaction response shape");
+    result.returnedCount=data.length;
+    result.truncated=data.length>200;
+    result.transactions=data.slice(0,200).map(t=>({providerTransactionId:str(t.activityId),originalType:str(t.type),activityTime:str(t.time),tradeDate:str(t.tradeDate),settlementDate:str(t.settlementDate),description:str(t.description),status:str(t.status),netAmount:n(t.netAmount),currency:str(t.currency),subAccount:str(t.subAccount),transferItems:Array.isArray(t.transferItems)?t.transferItems.map(i=>({symbol:str(i.instrument?.symbol),instrumentType:str(i.instrument?.assetType),instrumentDescription:str(i.instrument?.description),amount:n(i.amount),cost:n(i.cost),price:n(i.price),feeType:str(i.feeType),positionEffect:str(i.positionEffect),currency:str(i.instrument?.currency)})):[],fieldNames:Object.keys(t)}));
+   }catch(e){result.error=e.status?e.message:"Transaction retrieval unavailable";}
+   accounts.push(result);
+  }
+  return json(200,{source:"Charles Schwab",start,end,requestedType:type,supportedTypes:allowed,retrievedAt:new Date().toISOString(),accountCount:accounts.length,accounts,note:"Read-only preview. Currency and dividend versus interest classification remain unverified. Transfer items are legs, not separate cash flows. A truncated result is not complete history."});
+ });
