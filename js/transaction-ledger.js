@@ -44,22 +44,28 @@ function summarizeScope(rows){const s=lib.summarize(rows);return s;}
 function summaryText(s){return Object.entries(s.totals).map(([k,v])=>(lib.summaryCategories[k]||k)+": "+lib.formatAmount(v)).join("\n")+"\nMissing FX: "+s.missing+" · Held: "+s.held;}
 function compare(direct,remote){const a=new Map(direct.map(x=>[x.k,x.p])),b=new Map(remote.map(x=>[x.k,x.p]));const missing=[...a.keys()].filter(k=>!b.has(k)),extra=[...b.keys()].filter(k=>!a.has(k)),changed=[...a.keys()].filter(k=>b.has(k)&&comparable(a.get(k))!==comparable(b.get(k)));const sa=summarizeScope([...a.values()]),sb=summarizeScope([...b.values()]);const delta=Object.keys(sa.totals).map(k=>[k,sb.totals[k]-sa.totals[k]]).filter(([,v])=>Math.abs(v)>.005);return {missing,extra,changed,delta,sa,sb,match:!missing.length&&!extra.length&&!changed.length&&!delta.length&&sa.missing===sb.missing&&sa.held===sb.held};}
 let running=false;
-async function run(action){if(running)return;running=true;for(const id of ["tl-schema","tl-save","tl-compare"])$(id).disabled=true;let inserted=0;
- try{const snap=action==="schema"?null:window.marketDividendHistory.snapshot();await MarketSharePoint.transactions(async api=>{const cfg=schemaMap(api.columns);const info=api.list.displayName+" · "+api.list.id+"\n"+api.columns.filter(c=>!c.hidden&&!c.readOnly).map(c=>c.name+" ("+(c.choice?"choice: "+c.choice.choices.join(", "):c.text?.allowMultipleLines?"multiline text":c.text?"text":c.number?"number":c.dateTime?"date":c.boolean?"yes/no":"other")+")"+(c.required?" required":"")+(c.enforceUniqueValues?" unique":"")).join("\n");
+async function run(action,provided=null,statusSink=report){if(running)return;running=true;for(const id of ["tl-schema","tl-save","tl-compare"])$(id).disabled=true;let inserted=0;
+ try{const snap=action==="schema"?null:provided||window.marketDividendHistory.snapshot();return await MarketSharePoint.transactions(async api=>{const cfg=schemaMap(api.columns);const info=api.list.displayName+" · "+api.list.id+"\n"+api.columns.filter(c=>!c.hidden&&!c.readOnly).map(c=>c.name+" ("+(c.choice?"choice: "+c.choice.choices.join(", "):c.text?.allowMultipleLines?"multiline text":c.text?"text":c.number?"number":c.dateTime?"date":c.boolean?"yes/no":"other")+")"+(c.required?" required":"")+(c.enforceUniqueValues?" unique":"")).join("\n");
  if(action==="schema"){report(info+"\n\n"+(cfg.issues.length?cfg.issues.join("\n"):"Core schema verified. Save also validates required fields and choice values against retrieved records."));return;}
- if(cfg.issues.length){report(info+"\n\nBLOCKED:\n"+cfg.issues.join("\n"));return;}
+ if(cfg.issues.length){statusSink(info+"\n\nBLOCKED:\n"+cfg.issues.join("\n"));return null;}
  const direct=[],seen=new Map();for(const r of snap.rows){const x=await encode(r,cfg);if(seen.has(x.k)){const prev=seen.get(x.k).p;if(x.p.duplicateStatus!=="same_provider_id"||x.p.review||stable(x.p.raw)!==stable(prev.raw))throw Error("Repeated provider ID with differing data/status. Resolve before saving.");continue;}seen.set(x.k,x);direct.push(x);}
  const scope=p=>snap.brokers.includes(p.broker)&&p.date>=snap.start&&p.date<=snap.end;
- async function read(){const out=[],keys=new Set();for(const item of await api.read()){const x=decode(item,cfg);if(!x.k||keys.has(x.k)||await ledgerKey(x.p)!==x.k)throw Error("Invalid or duplicate stored transaction key.");keys.add(x.k);out.push(x);}return out;}
+ async function read(){const out=[],keys=new Set();for(const item of await api.read(snap.start,snap.end)){const x=decode(item,cfg);if(!x.k||keys.has(x.k)||await ledgerKey(x.p)!==x.k)throw Error("Invalid or duplicate stored transaction key.");keys.add(x.k);out.push(x);}return out;}
  let remote=await read(),scoped=remote.filter(x=>scope(x.p)),result=compare(direct,scoped);
  const label=snap.start+" to "+snap.end+" · "+snap.brokers.map(b=>brokerLabels[b]).join(", ")+" · all accounts";
  const text=r=>label+"\nDirect records: "+direct.length+" · SharePoint records: "+(direct.length-r.missing.length+r.extra.length)+"\nMissing: "+r.missing.length+" · Extra: "+r.extra.length+" · Different: "+r.changed.length+"\n"+(r.match?"MATCH — record contents and totals agree.":"NOT MATCHED")+"\n\nDirect totals:\n"+summaryText(r.sa)+"\n\nSharePoint totals:\n"+summaryText(r.sb);
- report(text(result));if(action==="compare")return;
+ statusSink(text(result));if(action==="compare")return result;
  if(result.changed.length||result.extra.length)throw Error("Existing differing or extra records require review. No overwrite performed.");
- const missing=new Set(result.missing),pending=direct.filter(x=>missing.has(x.k));if(!pending.length){report("0 new records inserted.\n"+text(result));return;}
+ const missing=new Set(result.missing),pending=direct.filter(x=>missing.has(x.k));if(!pending.length){statusSink("0 new records inserted.\n"+text(result));return result;}
  if(!confirm("Save "+pending.length+" financial transaction records to "+api.list.displayName+"?\n"+label+"\nOriginal transaction details, provider account identifiers and account labels are included. Confirm this private list's permissions. Existing records will not be overwritten."))return;
- for(const x of pending){await api.insert(x.f);inserted++;if(inserted%10===0)report("Inserted "+inserted+" of "+pending.length+"; verifying after completion…");}
- remote=await read();result=compare(direct,remote.filter(x=>scope(x.p)));report("Inserted "+inserted+" records.\n"+text(result));
- });}catch(e){report($("tl-status").textContent+"\nStopped: "+e.message+"\nConfirmed inserts: "+inserted+". Re-read before retrying.");}finally{running=false;for(const id of ["tl-schema","tl-save","tl-compare"])$(id).disabled=false;}}
+ for(const x of pending){await api.insert(x.f);inserted++;if(inserted%10===0)statusSink("Inserted "+inserted+" of "+pending.length+"; verifying after completion…");}
+ remote=await read();result=compare(direct,remote.filter(x=>scope(x.p)));statusSink("Inserted "+inserted+" records.\n"+text(result));return result;
+ });}catch(e){statusSink("Stopped: "+e.message+"\nConfirmed inserts: "+inserted+". Re-read before retrying.");return null;}finally{running=false;for(const id of ["tl-schema","tl-save","tl-compare"])$(id).disabled=false;}}
+const cache=new Map();
+async function load(start,end,force=false){
+ const k=start+"/"+end;if(!force&&cache.has(k))return cache.get(k);
+ return MarketSharePoint.transactions(async api=>{const cfg=schemaMap(api.columns);if(cfg.issues.length)throw Error(cfg.issues.join("; "));const rows=[],seen=new Set();for(const item of await api.read(start,end)){const x=decode(item,cfg);if(!x.k||seen.has(x.k)||await ledgerKey(x.p)!==x.k)throw Error("Invalid or duplicate stored key");seen.add(x.k);rows.push(x.p);}const result={rows,loadedAt:new Date().toISOString()};cache.set(k,result);return result;});
+}
+window.MarketTransactionLedger={load,save:async(snap,sink)=>{const result=await run("save",snap,sink);cache.clear();return result;},compare:(snap,sink)=>run("compare",snap,sink),clear:()=>cache.clear()};
 $("tl-schema").onclick=()=>run("schema");$("tl-save").onclick=()=>run("save");$("tl-compare").onclick=()=>run("compare");
 })();
