@@ -269,3 +269,29 @@ app.http("fidelityViewer", {
     return { status: 200, headers: { ...noStore, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }, body: page };
   }
 });
+
+ // Read-only transaction diagnostic; no portfolio or SharePoint writes.
+ protectedRoute("snaptradeTransactionPreview","GET","brokerage/transactions/{broker}",async(req,client)=>{
+  const key=req.params.broker;if(!Object.hasOwn(brokerNames,key))return fail(400,"Choose fidelity, usbank or ibkr.");
+  const today=new Date().toISOString().slice(0,10),start=req.query.get("start")||new Date(Date.now()-30*86400000).toISOString().slice(0,10),end=req.query.get("end")||today;
+  const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+  if(!valid(start)||!valid(end)||start>end||end>today||Date.parse(end)-Date.parse(start)>366*86400000)return fail(400,"Use valid UTC dates spanning no more than 366 days.");
+  const offset=Number(req.query.get("offset")||0),limit=Number(req.query.get("limit")||100),account=req.query.get("account");
+  if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>200)return fail(400,"Invalid offset or limit (1–200).");
+  const {all,match}=await inventory(client),selected=all.filter(a=>a.kind==="investment"&&brokerKey(match(a)?.brokerage)===key&&(!account||a.id===account));
+  if(account&&!selected.length)return fail(404,"Account not found for selected brokerage.");
+  const accounts=await Promise.all(selected.map(async a=>{
+   const result={accountId:a.id,name:clean(a.display_name||a.name),maskedAccountNumber:clean(a.masked_account_number),disabled:match(a)?.disabled===true,transactions:[],pagination:null,error:null};
+   try{
+    const method=client.api.accountInformation.getAccountTransactions;
+    if(typeof method!=="function"){result.error="Installed SDK lacks getAccountTransactions; inspect SDK version.";return result;}
+    const response=await method.call(client.api.accountInformation,{accountId:a.id,userId:client.userId,userSecret:client.userSecret,startDate:start,endDate:end,offset,limit});
+    const payload=response.data;
+    if(!Array.isArray(payload?.data)||!payload.pagination){result.error="Unexpected transaction schema";result.responseKeys=Object.keys(payload||{});return result;}
+    result.pagination=payload.pagination;
+    result.transactions=payload.data.map(t=>({providerTransactionId:clean(t.transaction_id),originalType:clean(t.type),date:clean(t.date),description:clean(t.description),symbol:clean(t.instrument?.symbol||t.instrument?.raw_symbol),instrumentId:clean(t.instrument?.id),instrumentKind:clean(t.instrument?.kind),exchange:clean(t.instrument?.exchange),instrumentCurrency:clean(t.instrument?.currency),pricedIn:t.priced_in?{kind:clean(t.priced_in.kind),code:clean(t.priced_in.code)}:null,amount:amount(t.amount),quantity:amount(t.units),price:amount(t.price),fee:amount(t.fee),providerFxRate:amount(t.fx_rate),fieldNames:Object.keys(t)}));
+   }catch(e){const status=e?.response?.status||e?.status;result.error="Transaction retrieval failed"+(Number.isInteger(status)?" (HTTP "+status+")":"");}
+   return result;
+  }));
+  return reply(200,{source:"SnapTrade / "+brokerNames[key],start,end,retrievedAt:new Date().toISOString(),providerDataMayBeCached:true,accountCount:accounts.length,unmatchedInvestmentAccounts:all.filter(a=>a.kind==="investment"&&!match(a)).length,accounts,note:"Preview only. Amount currency follows priced_in, not instrument currency. No automatic import or balance adjustment."});
+ });
