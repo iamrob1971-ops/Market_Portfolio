@@ -257,8 +257,9 @@ function holdingsTable(headers,rows){
   const active=holdingsSort.key===key;
   const direction=active?holdingsSort.direction:null;
   const indicator=active?(direction==="asc"?" ▲":" ▼"):" ⇅";
+  const numericHeader=holdingColumnDefs.some(([column,title])=>title===heading&&holdingNumericColumns.has(column));
   const accessibility=active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'';
-  html=html.replace((holdingNumericColumns.has(key)?'<th class="num">':"<th>")+esc(heading)+"</th>",'<th'+(holdingNumericColumns.has(key)?' class="num"':'')+accessibility+'><button type="button" class="holdings-sort" data-holdings-sort="'+key+'" aria-label="Sort by '+heading+'">'+heading+indicator+'</button></th>');
+  html=html.replace((numericHeader?'<th class="num">':"<th>")+esc(heading)+"</th>",'<th'+(numericHeader?' class="num"':'')+accessibility+'><button type="button" class="holdings-sort" data-holdings-sort="'+key+'" aria-label="Sort by '+heading+'">'+heading+indicator+'</button></th>');
  }
  html=html.replace('<th class="num">Position Day Change (USD)</th>','<th class="num">Position Day<br>Change (USD)</th>');
  return html;
@@ -529,10 +530,11 @@ function dailyChangeMarkup(rows){
  return '<span class="'+tone+'" title="'+d.count+' of '+d.eligible+' eligible holdings covered">'+(d.change>0?"+":"")+money(d.change)+' <small style="font-size:11px;white-space:nowrap">('+(d.change>0?"+":"")+pct(d.change/d.base*100)+')'+(partial?' *':'')+'</small></span>';
 }
 function renderDashboardValue(){
- const acc=accounts().filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
+ const selected=$("dashboardAccountFilter")?.value||"";
+ const acc=accounts().filter(a=>(!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker)&&(!selected||a.id===selected));
  const ids=new Set(acc.map(a=>a.id)),hs=state.holdings.filter(h=>ids.has(h.accountId)),t=totals(acc);
  const broker=acc[0]?.broker||dashboardBroker;
- $("dashboardValueScope").textContent=dashboardBroker?"ESTIMATED PORTFOLIO VALUE · "+broker.toUpperCase():"ESTIMATED PORTFOLIO VALUE";
+ $("dashboardValueScope").textContent=selected&&acc.length===1?"ESTIMATED PORTFOLIO VALUE · "+label(acc[0]).toUpperCase():dashboardBroker?"ESTIMATED PORTFOLIO VALUE · "+broker.toUpperCase():"ESTIMATED PORTFOLIO VALUE";
  const dailySummary=dailyChangeMarkup(hs);
  const estimate=marketEstimate(acc);
  const estimatedPnl=hs.filter(h=>estimatedProfit(h)!=null).reduce((sum,h)=>sum+estimatedProfit(h),0);const incompletePnl=hs.some(h=>estimatedProfit(h)==null);
@@ -550,7 +552,7 @@ function renderDashboardValue(){
  $("metrics").innerHTML=metricItems.map(([name,value])=>'<div class="dashboard-kpi"><small>'+esc(name)+'</small><div class="metric">'+(state.dashboardPrivacyHidden?"****":value)+'</div></div>').join("");
 
  const trend=$("dashboardCheckpointTrend");
- if(dashboardBroker)trend.innerHTML='<span class="trend-caption">Checkpoint history is available in All brokers view.</span>';
+ if(dashboardBroker||selected)trend.innerHTML='<span class="trend-caption">Checkpoint history is available in All brokers / All accounts view.</span>';
  else renderDashboardCheckpointTrend();
 }
 function render(){
