@@ -35,6 +35,23 @@ const ok=problems.length===0;if(ok)passed++;renderResult(name,["List GUID: "+lis
 status("Verified "+passed+" of 4 list schemas. No list records were read or changed.")}catch(e){status("Verification failed: "+e.message)}finally{busy=false;controls()}};
 
 window.MarketSharePoint={
+ // Dedicated ledger discovery; does not alter existing list schemas.
+ async transactions(work){
+  if(busy||!account)throw Error("Connect to Microsoft first, and finish any active operation.");
+  busy=true;controls();
+  try{
+   const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access);
+   const lists=await pages(BASE+"/sites/"+encodeURIComponent(site.id)+"/lists?$select=id,name,displayName",access);
+   const matches=lists.filter(x=>["Portfolio_Transactions","Market_Transactions"].includes(x.name)||["Portfolio_Transactions","Market_Transactions"].includes(x.displayName));
+   if(matches.length!==1)throw Error("Expected exactly one Portfolio_Transactions or Market_Transactions list on the configured site; found "+matches.length+".");
+   const list=matches[0],path=BASE+"/sites/"+encodeURIComponent(site.id)+"/lists/"+encodeURIComponent(list.id),columns=await pages(path+"/columns",access);
+   return await work({list,columns,
+    read:async()=>pages(path+"/items?$expand=fields",access),
+    insert:async fields=>{const res=await fetch(path+"/items",{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},body:JSON.stringify({fields})});if(!res.ok)throw Error("Transaction insert failed (HTTP "+res.status+"). Re-read before retrying.");return res.json();}
+   });
+  }finally{busy=false;controls()}
+ },
+
  async run(work){
   if(busy||!account)throw Error("Connect to Microsoft first, and finish any active operation.");
   busy=true;controls();
