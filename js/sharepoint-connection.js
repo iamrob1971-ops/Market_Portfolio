@@ -46,7 +46,14 @@ window.MarketSharePoint={
    if(matches.length!==1)throw Error("Expected exactly one Portfolio_Transactions or Market_Transactions list on the configured site; found "+matches.length+".");
    const list=matches[0],path=BASE+"/sites/"+encodeURIComponent(site.id)+"/lists/"+encodeURIComponent(list.id),columns=await pages(path+"/columns",access);
    return await work({list,columns,
-    read:async()=>pages(path+"/items?$expand=fields",access),
+    read:async(start,end)=>{
+     if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||start>end)throw Error("Valid bounded ledger dates required.");
+     const month=columns.find(c=>c.name==="TransactionMonth"),date=columns.find(c=>c.name==="TransactionDate");
+     if(!month?.indexed&&!date?.indexed)throw Error("Index TransactionMonth and TransactionDate in SharePoint list settings first.");
+     const query=filter=>pages(path+"/items?"+new URLSearchParams({"$expand":"fields","$top":"200","$filter":filter}),access);
+     const dayRange=async(a,b)=>{const next=new Date(Date.parse(b)+86400000).toISOString().slice(0,10);try{return await query("fields/TransactionDate ge '"+a+"T00:00:00Z' and fields/TransactionDate lt '"+next+"T00:00:00Z'");}catch(e){if(a===b||! /HTTP (400|500|503)\b/.test(e.message))throw e;const mid=new Date(Date.parse(a)+Math.floor((Date.parse(b)-Date.parse(a))/172800000)*86400000).toISOString().slice(0,10);return [...await dayRange(a,mid),...await dayRange(new Date(Date.parse(mid)+86400000).toISOString().slice(0,10),b)];}};
+     const out=[];for(let d=new Date(start.slice(0,7)+"-01T00:00:00Z");d.toISOString().slice(0,10)<=end;d.setUTCMonth(d.getUTCMonth()+1)){const first=d.toISOString().slice(0,10),last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).toISOString().slice(0,10);let items;try{if(!month?.indexed)throw Error("Use date index");items=await query("fields/TransactionMonth eq '"+first.slice(0,7)+"'");}catch(e){if(!date?.indexed)throw e;items=await dayRange(first,last);}out.push(...items.filter(x=>{const t=String(x.fields?.TransactionDate||"").slice(0,10);return t>=start&&t<=end;}));}return out;
+    },
     insert:async fields=>{const res=await fetch(path+"/items",{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},body:JSON.stringify({fields})});if(!res.ok)throw Error("Transaction insert failed (HTTP "+res.status+"). Re-read before retrying.");return res.json();}
    });
   }finally{busy=false;controls()}
