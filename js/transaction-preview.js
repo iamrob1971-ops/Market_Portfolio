@@ -6,19 +6,25 @@ const idFamily=id=>/^V01B\d{4}-\d{2}-\d{2}\d+$/.test(id)||/^\d{2}-\d{2}-\d{2}\d{
 function decimal(v){if(v==null||! /^[-+]?\d+(?:\.\d+)?$/.test(String(v)))return null;let s=String(v).replace(/^\+/,""),negative=s.startsWith("-");if(negative)s=s.slice(1);let [whole,frac=""]=s.split(".");whole=whole.replace(/^0+(?=\d)/,"");frac=frac.replace(/0+$/,"");return (negative&&(whole!=="0"||frac)?"-":"")+whole+(frac?"."+frac:"");}
 const safe=s=>String(s??"");
 function normalize(broker,account,t){
- const provider=broker==="schwab"?"schwab":"snaptrade",accountId=safe(account.accountId||account.accountKey),id=safe(t.providerTransactionId),type=safe(t.originalType).toUpperCase(),date=safe(t.tradeDate||t.date||t.activityTime).slice(0,10),symbol=safe(t.symbol||t.transferItems?.find(i=>i.symbol&&!i.symbol.startsWith("CURRENCY_"))?.symbol).toUpperCase();
+ const provider=broker==="schwab"?"schwab":"snaptrade",accountId=safe(account.accountId||account.accountKey),id=safe(t.providerTransactionId),type=safe(t.originalType).toUpperCase(),date=safe(t.tradeDate||t.date||t.activityTime).slice(0,10);let symbol=safe(t.symbol||t.transferItems?.find(i=>i.symbol&&!i.symbol.startsWith("CURRENCY_"))?.symbol).toUpperCase();
  const currency=safe(t.pricedIn?.kind==="cash"?t.pricedIn.code:t.currency||t.transferItems?.find(i=>/^CURRENCY_[A-Z]{3}$/.test(i.symbol||""))?.symbol.slice(9)).toUpperCase();
  const amount=decimal(t.amount??t.netAmount),description=safe(t.description),key=accountId&&id?JSON.stringify([provider,broker,accountId,id]):null;
  let category=type;
+ const mmSymbols=["SPAXX","FDRXX","SWVXX","SNVXX","SNOXX","SNSXX","SWGXX","SWTXX","SWKXX","SWWXX"];
+ const mmDescription=/SCHWAB PRIME ADVANTAGE MONEY|SCHWAB GOVERNMENT MONEY|SCHWAB TREASURY OBLIGATIONS MONEY|SCHWAB U\.S\. TREASURY MONEY/i;
+ if(broker==="schwab"&&type==="DIVIDEND_OR_INTEREST"&&!symbol&&/SCHWAB PRIME ADVANTAGE MONEY INVESTOR/i.test(description))symbol="SWVXX";
  if(type==="WITHDRAWAL"&&/\bMARGIN INTEREST\b/i.test(description))category="INTEREST_EXPENSE";
- else if(type==="DIVIDEND"&&["SPAXX","FDRXX","SWVXX"].includes(symbol))category="MONEY_MARKET_INCOME";
+ else if(["DIVIDEND","DIVIDEND_OR_INTEREST","DISTRIBUTION","CAPITALGAIN","CAPITAL_GAIN"].includes(type)&&(mmSymbols.includes(symbol)||mmDescription.test(description)))category="MONEY_MARKET_INCOME";
  else if(["REI","REINVESTMENT"].includes(type))category="REINVESTMENT";
  else if(["CONTRIBUTION","CASHRECEIPT","ACH_RECEIPT","CASH_RECEIPT","WIRE_IN"].includes(type))category="DEPOSIT";
  else if(["WITHDRAWAL","CASHDISBURSEMENT","ACH_DISBURSEMENT","CASH_DISBURSEMENT","WIRE_OUT"].includes(type))category="WITHDRAWAL";
  else if(["BUY","SELL"].includes(type)&&/\bCORE ACCOUNT\b/i.test(description))category="CASH_SWEEP";
  else if(["JOURNALED","JOURNAL"].includes(type))category="INTERNAL_JOURNAL";
- else if(type==="DIVIDEND_OR_INTEREST")category=/\b(?:INT|INTEREST)\b/i.test(description)?"INTEREST":"INCOME_UNCLASSIFIED";
- return {provider,broker,accountId,accountLabel:safe(account.name||account.maskedAccountNumber),id,key,date,type,category,symbol,currency,amount,description,raw:t,duplicateStatus:"unique",duplicateOf:null,includeInReporting:true,review:!key||amount===null||!currency||!/^\d{4}-\d{2}-\d{2}$/.test(date)};
+ else if(type==="DIVIDEND_OR_INTEREST")category=/\b(?:INT|INTEREST)\b/i.test(description)?(Number(amount)<0?"INTEREST_EXPENSE":"INTEREST"):"DIVIDEND";
+ else if(["DISTRIBUTION","CAPITALGAIN","CAPITAL_GAIN","INCOME_UNCLASSIFIED"].includes(type))category="DIVIDEND";
+ else if(type==="INTEREST"&&Number(amount)<0)category="INTEREST_EXPENSE";
+ 
+ return {provider,broker,accountId,accountLabel:safe(account.name||account.maskedAccountNumber),id,key,date,type,category,symbol,currency,amount,description,raw:t,duplicateStatus:"unique",duplicateOf:null,includeInReporting:true,review:!key||amount===null||!currency||(broker==="schwab"&&!!t.status&&t.status!=="VALID")||!/^\d{4}-\d{2}-\d{2}$/.test(date)};
 }
 function deduplicate(rows){
  const seen=new Map(),groups=new Map();
@@ -45,7 +51,11 @@ function deduplicate(rows){
  for(let i=0;i<cash.length;i++)for(let j=i+1;j<cash.length;j++){const a=cash[i],b=cash[j];if(a.accountId===b.accountId&&a.type===b.type&&a.amount===b.amount&&a.currency===b.currency&&idFamily(a.id)&&idFamily(b.id)&&idFamily(a.id)!==idFamily(b.id)&&Math.abs(Date.parse(a.date)-Date.parse(b.date))===86400000){a.possibleAdjacentDuplicate=b.possibleAdjacentDuplicate=true;}}
  return result;
 }
-window.marketTransactionPreview={normalize,deduplicate};
+const summaryCategories={DIVIDEND:"Dividends / distributions",MONEY_MARKET_INCOME:"Money market income",INTEREST:"Cash interest",INTEREST_EXPENSE:"Interest expense",TAX:"Reported taxes",DEPOSIT:"Deposits",WITHDRAWAL:"Withdrawals"};
+function usdValue(r){if(r.amount==null||!Number.isFinite(Number(r.amount)))return null;const n=Number(r.amount);if(r.currency==="USD")return n;if(r.broker==="ibkr"&&r.currency==="NOK"){const fx=Number(r.raw?.providerFxRate);if(fx>0&&fx<1)return n*fx;}return null;}
+function summarize(rows){const totals=Object.fromEntries(Object.keys(summaryCategories).map(k=>[k,0]));let missing=0,held=0;for(const r of rows){if(!Object.hasOwn(totals,r.category))continue;if(!r.includeInReporting){if(r.review)held++;continue;}const n=usdValue(r);if(n===null){missing++;continue;}totals[r.category]+=n;}return {totals,missing,held};}
+function formatAmount(n,c="USD"){try{return Number(n).toLocaleString("en-US",{style:"currency",currency:c,minimumFractionDigits:2,maximumFractionDigits:2});}catch{return String(n)+" "+c;}}
+window.marketTransactionPreview={normalize,deduplicate,summaryCategories,usdValue,summarize,formatAmount};
 const host=document.getElementById("transactions");if(!host)return;
 const card=document.createElement("div");card.className="card";card.innerHTML='<h2>Brokerage transaction preview</h2><p class="muted">Read-only staging. No changes to holdings, cash or SharePoint. Original records remain in memory until reload. Same-day U.S. Bank duplicate pairs are excluded from reportable totals.</p><div class="formgrid"><label>Brokerage<select id="bt-broker"><option value="usbank">U.S. Bank</option><option value="fidelity">Fidelity</option><option value="ibkr">IBKR</option><option value="schwab">Schwab</option></select></label><label>Start<input id="bt-start" type="date"></label><label>End<input id="bt-end" type="date"></label><label>Schwab type<select id="bt-type"><option>DIVIDEND_OR_INTEREST</option><option>TRADE</option><option>ACH_RECEIPT</option><option>ACH_DISBURSEMENT</option><option>CASH_RECEIPT</option><option>CASH_DISBURSEMENT</option><option>WIRE_IN</option><option>WIRE_OUT</option><option>JOURNAL</option><option>MONEY_MARKET</option><option>RECEIVE_AND_DELIVER</option><option>ELECTRONIC_FUND</option><option>MEMORANDUM</option><option>MARGIN_CALL</option><option>SMA_ADJUSTMENT</option></select></label></div><div class="actions"><button class="btn" id="bt-load">Retrieve preview</button><button class="btn secondary" id="bt-login">Open Azure sign-in</button><label><input type="checkbox" id="bt-all" style="width:auto"> Show excluded duplicates</label><label><input type="checkbox" id="bt-noise" style="width:auto"> Show cash sweeps and journals</label></div><p id="bt-status" role="status"></p><div id="bt-result"></div>';host.prepend(card);
 const $=id=>document.getElementById(id),today=new Date().toISOString().slice(0,10);$("bt-end").value=today;$("bt-start").value=new Date(Date.now()-30*86400000).toISOString().slice(0,10);
@@ -56,12 +66,15 @@ function draw(){
  const dup=staged.filter(r=>!r.includeInReporting).length,adj=staged.filter(r=>r.possibleAdjacentDuplicate).length;
  add(root,"p",staged.length+" retrieved · "+dup+" excluded or held for review · "+adj+" adjacent-day warnings");
  for(const w of warnings)add(root,"p",w);
- const totals=new Map();for(const r of staged.filter(r=>r.includeInReporting&&["DIVIDEND","MONEY_MARKET_INCOME","INCOME_UNCLASSIFIED","INTEREST","INTEREST_EXPENSE","DEPOSIT","WITHDRAWAL","TAX"].includes(r.category))){const k=r.category+" / "+r.currency;totals.set(k,(totals.get(k)||0)+Number(r.amount));}
- for(const [k,v] of totals)add(root,"div",k+": "+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
+ const {totals,missing,held}=summarize(staged);
+ const grid=add(root,"div","");grid.className="grid";
+ const income=totals.DIVIDEND+totals.MONEY_MARKET_INCOME+totals.INTEREST;
+ for(const [label,v] of [["Total investment income",income],["Net income after expense / tax",income+totals.INTEREST_EXPENSE+totals.TAX],...Object.entries(summaryCategories).map(([k,label])=>[label,totals[k]]),["Net deposits",totals.DEPOSIT+totals.WITHDRAWAL]]){const c=add(grid,"div","");c.className="card";add(c,"small",label);add(c,"div",formatAmount(v)).className="metric "+(v<0?"negative":v>0?"positive":"");}
+ add(root,"p","USD equivalents · selected brokerage and retrieved activity only. "+(missing?missing+" records missing FX. ":"")+(held?held+" income/cash-flow records held for review. ":"")+"Deposits and withdrawals are independent of income.").className="muted";
  const wrap=add(root,"div","");wrap.className="tablewrap";const t=add(wrap,"table",""),head=add(t,"thead",""),hr=add(head,"tr","");
  for(const h of ["Date","Account","Type","Symbol","Amount","Currency","Review status","Description"])add(hr,"th",h);
  const body=add(t,"tbody","");
- for(const r of staged.filter(r=>($("bt-all").checked||r.includeInReporting)&&($("bt-noise").checked||!["CASH_SWEEP","INTERNAL_JOURNAL"].includes(r.category)))){const tr=add(body,"tr","");for(const v of [r.date,r.accountLabel,r.category,r.symbol||"—",r.amount??"—",r.currency||"—",r.duplicateStatus!=="unique"?r.duplicateStatus:r.review?"Needs review":r.possibleAdjacentDuplicate?"Possible adjacent-day duplicate":"Included",r.description])add(tr,"td",v);}
+ for(const r of staged.filter(r=>($("bt-all").checked||r.includeInReporting)&&($("bt-noise").checked||!["CASH_SWEEP","INTERNAL_JOURNAL"].includes(r.category)))){const tr=add(body,"tr","");for(const v of [r.date,r.accountLabel,summaryCategories[r.category]||r.category.replaceAll("_"," "),r.symbol||"—",r.amount==null?"—":formatAmount(r.amount,r.currency),r.currency||"—",r.duplicateStatus!=="unique"?r.duplicateStatus:r.review?"Needs review":r.possibleAdjacentDuplicate?"Possible adjacent-day duplicate":"Included",r.description])add(tr,"td",v);}
 }
 $("bt-all").onchange=$("bt-noise").onchange=draw;
 $("bt-login").onclick=()=>window.open(origin+"/.auth/login/aad","_blank","noopener,noreferrer");
