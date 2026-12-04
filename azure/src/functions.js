@@ -92,36 +92,29 @@ function requireResearchOwner(req){
  let oid;try{const p=JSON.parse(Buffer.from(req.headers.get("x-ms-client-principal"),"base64").toString());oid=(p.claims||[]).find(c=>["oid","http://schemas.microsoft.com/identity/claims/objectidentifier"].includes(c.typ))?.val||p.userId}catch{}
  if(!oid||oid.toLowerCase()!==allowed.toLowerCase())throw Object.assign(new Error("Not authorized"),{status:403});
 }
-function researchConfig(provider){
- return provider==="groq"?{key:process.env.GROQ_API_KEY,model:process.env.GROQ_MODEL||"openai/gpt-oss-120b"}:{key:process.env.GEMINI_API_KEY,model:process.env.GEMINI_MODEL||"gemini-3.8-flash"};
-}
+function researchConfig(){return {key:process.env.GEMINI_API_KEY,model:process.env.GEMINI_MODEL||"gemini-3.8-flash"};}
+
 app.http("researchStatus",{methods:["GET"],authLevel:"anonymous",route:"research/status",handler:async(req)=>{
- try{requireResearchOwner(req);return json(200,Object.fromEntries(["groq","gemini"].map(p=>{const c=researchConfig(p);return [p,{configured:!!c.key,model:c.model}]})))}catch(e){return json(e.status||500,{error:e.message})}
+ try{requireResearchOwner(req);return json(200,Object.fromEntries(["gemini"].map(p=>{const c=researchConfig(p);return [p,{configured:!!c.key,model:c.model}]})))}catch(e){return json(e.status||500,{error:e.message})}
 }});
 app.http("researchAsk",{methods:["POST"],authLevel:"anonymous",route:"research/ask",handler:async(req,ctx)=>{
  try{
   requireResearchOwner(req);
   if(req.headers.get("origin")!=="https://iamrob1971-ops.github.io")return json(403,{error:"Open Market Portfolio on its approved origin."});
   const b=await req.json(),provider=b.provider;
-  if(!["groq","gemini"].includes(provider)||typeof b.context!=="string"||b.context.length>4000||!Array.isArray(b.messages)||!b.messages.length||b.messages.length>29||b.messages.some(m=>!["user","assistant"].includes(m.role)||typeof m.content!=="string")||b.messages.at(-1).role!=="user"||JSON.stringify(b.messages).length>100000)return json(400,{error:"Invalid or oversized research request."});
+  if(provider!=="gemini"||typeof b.context!=="string"||b.context.length>4000||!Array.isArray(b.messages)||!b.messages.length||b.messages.length>29||b.messages.some(m=>!["user","assistant"].includes(m.role)||typeof m.content!=="string")||b.messages.at(-1).role!=="user"||JSON.stringify(b.messages).length>100000)return json(400,{error:"Invalid or oversized research request."});
   const {key,model}=researchConfig(provider);if(!key)return json(503,{error:provider+" key not configured."});
   if(!/^[a-zA-Z0-9._/-]{1,100}$/.test(model))return json(503,{error:"Invalid model configuration."});
   const web=b.web!==false;
   const system="Financial research only. Never invent sources or current prices. Distinguish evidence from assumptions. "+b.context;
-  let url,body,auth;
-  if(provider==="groq"){
-   url="https://api.groq.com/openai/v1/chat/completions";auth={Authorization:"Bearer "+key};
-   body={model,messages:[{role:"system",content:system},...b.messages],max_completion_tokens:6000,...(web?{tools:[{type:"browser_search"}]}:{tools:[]})};
-  }else{
-   url="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent";auth={"x-goog-api-key":key};
-   body={systemInstruction:{parts:[{text:system}]},contents:b.messages.map(m=>({role:m.role==="assistant"?"model":"user",parts:[{text:m.content}]})),generationConfig:{maxOutputTokens:8192},...(web?{tools:[{google_search:{}}]}:{})};
-  }
+  const url="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",auth={"x-goog-api-key":key};
+  const body={systemInstruction:{parts:[{text:system}]},contents:b.messages.map(m=>({role:m.role==="assistant"?"model":"user",parts:[{text:m.content}]})),generationConfig:{maxOutputTokens:8192},...(web?{tools:[{google_search:{}}]}:{})};
   const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",...auth},body:JSON.stringify(body),signal:AbortSignal.timeout(100000)});
   if(!response.ok)return json(response.status===429?429:502,{error:provider+" provider HTTP "+response.status+"; check model, key, quota and search entitlement."});
-  const d=await response.json(),m=d.choices?.[0]?.message,c=d.candidates?.[0];
-  const answer=provider==="groq"?m?.content:c?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||"").join("\n");
+  const d=await response.json(),c=d.candidates?.[0];
+  const answer=c?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||"").join("\n");
   if(typeof answer!=="string"||!answer.trim())return json(502,{error:"No research answer returned."});
-  const sources=provider==="gemini"?(c?.groundingMetadata?.groundingChunks||[]).map(x=>({title:x.web?.title,url:x.web?.uri})):(m?.annotations||[]).map(x=>({title:x.url_citation?.title||x.title,url:x.url_citation?.url||x.url}));
+  const sources=(c?.groundingMetadata?.groundingChunks||[]).map(x=>({title:x.web?.title,url:x.web?.uri}));
   const safe=sources.filter(x=>typeof x.url==="string"&&/^https?:\/\//i.test(x.url)).slice(0,30);
   return json(200,{answer,provider,model:d.model||d.modelVersion||model,sources:safe,webRequested:web,usage:d.usage||d.usageMetadata||{}});
  }catch(e){ctx.error("Research request failed",e.status||500);return json(e.status||502,{error:e.status?e.message:"Research unavailable; check gateway and provider."})}
