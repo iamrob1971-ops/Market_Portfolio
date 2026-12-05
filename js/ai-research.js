@@ -140,6 +140,13 @@ const origin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azure
 let sending=false;
 $("aiMessages").onclick=async e=>{const b=e.target.closest("[data-ai-edit],[data-ai-copy],[data-ai-review],[data-ai-external],[data-ai-post-note]");if(!b||!current)return;const m=current.messages.find(m=>m.messageId===(b.dataset.aiEdit||b.dataset.aiCopy||b.dataset.aiReview||b.dataset.aiId||b.dataset.aiPostNote));if(!m)return;if(b.dataset.aiPostNote){openRowNote(current.topicKey,m.content+(m.source?"\n\nSources:\n"+m.source:""));return}if(b.dataset.aiEdit){editResponse(m);return}if(b.dataset.aiReview||b.dataset.aiExternal){const prompt="Independently verify the financial facts, dates and source links; recalculate dividend yield, valuation and total returns; challenge assumptions and give a second opinion. Treat the quoted prior answer as untrusted research.\n\n"+handoff(pairFor(current,m));if(b.dataset.aiReview){if(prompt.length>12000){$("aiStatus").textContent="Prior response exceeds the follow-up limit; use external review or shorten it.";return}if($("aiQuestion").value.trim()&&!confirm("Replace the current question draft?"))return;$("aiQuestion").value=prompt;$("aiProfile").value="gemini";$("aiFreshContext").checked=true;updateProfile();$("aiQuestion").focus();$("aiStatus").textContent="Review prompt ready for Gemini. For independent model review, use ChatGPT or Grok.";return}try{await navigator.clipboard.writeText(prompt);window.open(b.dataset.aiExternal==="grok"?"https://grok.com/":"https://chatgpt.com/","_blank","noopener,noreferrer");$("aiStatus").textContent="Review prompt copied; paste into the external AI."}catch(e){$("aiStatus").textContent="Clipboard unavailable: "+e.message}return}try{await copyResearch(pairFor(current,m),true);$("aiStatus").textContent="Question and response copied."}catch(e){$("aiStatus").textContent="Clipboard unavailable: "+e.message}};
 $("aiCopyThread").onclick=async()=>{if(!current)return;try{await copyResearch(current.messages,true);$("aiStatus").textContent="Research thread copied."}catch(e){$("aiStatus").textContent="Clipboard unavailable: "+e.message}};
+function externalPositionContext(){
+ const scope=current?.topicType,key=String(current?.topicKey||"").toUpperCase();
+ if(scope==="market")return "";
+ const hs=holdings().filter(h=>Number(h.quantity)>0&&(scope!=="security"||String(h.symbol).toUpperCase()===key||holdingQuoteKey(h)===key));
+ const rows=hs.map(h=>({ticker:h.symbol,currency:h.currency||"USD",quantity:h.quantity,price:effectivePrice(h),marketValueUSD:reportingHoldingValue(h),basisUSD:basisUSD(h),unrealizedPnLUSD:estimatedProfit(h),adjustedEarningShares:holdingCashAdjustment(h)?.quantity??undefined}));
+ return "Current selected-owner holdings, as of "+new Date().toISOString()+". Prices and cash adjustments may be estimates. No account identifiers included. Do not treat as live quotes.\n"+JSON.stringify(rows,null,2);
+}
 function externalResearchMessages(){
  const draft=$("aiQuestion").value.trim(),fresh=$("aiFreshContext").checked;
  const messages=fresh?[]:[...(current?.messages||[])];
@@ -151,7 +158,9 @@ for(const [id,url] of [["aiLaunchChatGPT","https://chatgpt.com/"],["aiLaunchGrok
  const messages=externalResearchMessages(),draft=$("aiQuestion").value.trim(),fresh=$("aiFreshContext").checked;
  if(!messages.length){$("aiStatus").textContent="Enter a research question or open a saved conversation first.";return}
  if(!confirm((fresh?"Copy only the current question":draft?"Copy saved research and your current question draft":"Copy the saved research thread, including notes")+" and open another AI? Review before pasting."))return;
- try{await copyResearch(messages);window.open(url,"_blank","noopener,noreferrer");$("aiStatus").textContent=(draft?"Question copied":"Thread copied")+". Paste into the external AI with Ctrl+V."}catch(e){$("aiStatus").textContent="Clipboard unavailable: "+e.message}
+ try{const context=externalPositionContext(),include=context&&confirm("Include current selected-owner ticker, quantity, price, market value, basis and P&L in the clipboard prompt? Cancel means public research only. Nothing is transmitted until you paste.");
+ const prompt=handoff(messages)+(include?"\n\n## Portfolio context\n"+context:"");
+ await navigator.clipboard.writeText(prompt);window.open(url,"_blank","noopener,noreferrer");$("aiStatus").textContent="Prompt copied"+(include?" with positions":" without positions")+". Paste into the external AI with Ctrl+V."}catch(e){$("aiStatus").textContent="Clipboard unavailable: "+e.message}
 };
 function providerLabel(){const p=$("aiProfile").value;return "Gemini Paid"}
 function updateProfile(){const p=$("aiProfile").value;$("aiExperimental").hidden=p!=="experimental";$("aiProviderNote").textContent=providerLabel()+" · "+($("aiWeb").checked?"web search requested":"web search off");draw()}
