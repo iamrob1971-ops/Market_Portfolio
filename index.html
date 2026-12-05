@@ -103,7 +103,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboardBrokerPills{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
 #dashboard .broker-filter-item{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:82px}
 #dashboard .broker-filter-item .broker-filter-pill{width:100%;white-space:nowrap}
-#dashboard .broker-filter-value{font-size:11px;line-height:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dash-sub)}
+ #dashboard .broker-filter-income{font-size:10px;line-height:13px;white-space:nowrap;color:var(--dash-sub);font-variant-numeric:tabular-nums} #dashboard .broker-filter-value{font-size:11px;line-height:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dash-sub)}
 #dashboard .broker-filter-pill[aria-pressed="true"]+.broker-filter-value{color:var(--dash-text)}
 #dashboard .broker-filter-pill{border:1px solid var(--dash-border);background:var(--dash-card);color:var(--dash-text);border-radius:24px;padding:6px 13px;font-size:13px}
 #dashboard .broker-filter-pill[aria-pressed="true"]{background:var(--dash-accent);border-color:var(--dash-accent);color:white;font-weight:700}
@@ -461,11 +461,12 @@ function renderDashboardFilters(){
   const scope=key?aa.filter(a=>dashboardBrokerKey(a)===key):aa,amount=marketEstimate(scope).estimated;
   const total=document.createElement("span");total.className="broker-filter-value";total.textContent=state.dashboardPrivacyHidden?"****":Number.isFinite(amount)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:0,maximumFractionDigits:0}).format(amount):"—";
   total.title="Estimated portfolio value (USD) · all eligible accounts in "+name+" · includes cash";
-  b.onclick=()=>{dashboardBroker=key;$("dashboardAccountFilter").value="";dashboardHoldingsExpanded=false;renderDashboardHoldings()};item.append(b,total);host.append(item);
+  const projected=window.marketIncomeProjection?.dashboardTotals(scope),actual=window.marketDashboardIncome?.totals(scope);const fmtIncome=n=>state.dashboardPrivacyHidden?"****":n==null?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);for(const [caption,data] of [["YTD Div",actual],["Annual Div",projected]]){const s=document.createElement("span");s.className="broker-filter-income";s.textContent=caption+" "+fmtIncome(data?.value)+(data?.partial&&!state.dashboardPrivacyHidden?"*":"");s.title=caption==="YTD Div"?"Calendar-year dividends / distributions from saved SharePoint ledger; excludes interest and money market income. * partial/unmatched coverage.":"Projected annual security distributions, excluding money market income; * missing rate or FX.";item.append(s);}
+  b.onclick=()=>{dashboardBroker=key;$("dashboardAccountFilter").value="";dashboardHoldingsExpanded=false;renderDashboardHoldings()};item.prepend(b,total);host.append(item);
  }
  const sel=$("dashboardAccountFilter"),prior=sel.value,eligible=aa.filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
  sel.replaceChildren(new Option("All accounts",""),...eligible.map(a=>new Option(label(a),a.id)));
- sel.value=eligible.some(a=>a.id===prior)?prior:"";
+ sel.value=eligible.some(a=>a.id===prior)?prior:"";window.marketResearchScopeChanged?.();
 }
 
 function renderDashboardHoldings(){
@@ -580,7 +581,7 @@ function renderDashboardValue(){
   [incompletePnl?"Est. Unrealized P&L (partial)":hs.some(foreignHolding)?"Est. P&L (USD equiv.)":"Est. Unrealized P&L",'<span class="'+(estimatedPnl>=0?"positive":"negative")+'">'+money(estimatedPnl)+'</span>'],
   ["Covered Daily Change",dailySummary],
   ["Cash + Money Funds",money(t.cash+t.moneyFund)],
-  ["Annual Dividends",money(t.income)],
+  ["Annual Dividends",(()=>{const d=window.marketIncomeProjection?.dashboardTotals(acc);return d?.value==null?"—":money(d.value)+(d.partial?" *":"")})()],
   ["Pending Adjustment",money(t.pending)]
  ];
  $("metrics").innerHTML=metricItems.map(([name,value])=>'<div class="dashboard-kpi"><small>'+esc(name)+'</small><div class="metric">'+(state.dashboardPrivacyHidden?"****":value)+'</div></div>').join("");
@@ -823,4 +824,4 @@ $("dashboardRefreshIndexes").onclick=()=>runDashboardRefresh([()=>window.marketI
 $("dashboardRefreshAll").onclick=()=>runDashboardRefresh([window.marketRefreshFidelity,window.marketRefreshSchwab,window.marketRefreshUSBank,window.marketRefreshIBKR,window.marketPortfolioRefreshPrices,()=>window.marketIndexRefresh?.(),()=>window.marketSpotRefresh?.()]);
 $("dashboardRefreshAccounts").onclick=()=>window.open("https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net/api/brokerage/manage","_blank","noopener,noreferrer");
 load().catch(e=>{console.error(e);alert("Local database unavailable: "+e.message)});
-</script><script src="js/connection-status.js?v=20261201-auth-1"></script><script src="js/transaction-preview.js?v=20261204-history-1"></script><script src="js/dividend-history.js?v=20261205-center-2"></script><script src="js/ai-research.js?v=20261205-center-1"></script><script src="js/integrations.js?v=20261202-eodhd-3"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/additional-broker-sync.js?v=20261202-ibkr-1"></script><script src="js/live-markets.js?v=20261202-eodhd-2"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261205-config-1"></script><script src="js/sharepoint-sync.js?v=20261205-checkpoints-1"></script><script src="js/transaction-ledger.js?v=20261204-history-1"></script><script src="js/income-projection.js?v=20261205-center-1"></script><script src="js/configuration-sync.js?v=20261205-config-1"></script><script src="js/dividend-reference.js?v=20261205-center-1"></script><script src="js/action-feedback.js?v=20261205-feedback-2"></script></body></html>
+</script><script src="js/connection-status.js?v=20261201-auth-1"></script><script src="js/transaction-preview.js?v=20261204-history-1"></script><script src="js/dividend-history.js?v=20261205-scope-2"></script><script src="js/ai-research.js?v=20261205-scope-2"></script><script src="js/integrations.js?v=20261202-eodhd-3"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/additional-broker-sync.js?v=20261202-ibkr-1"></script><script src="js/live-markets.js?v=20261202-eodhd-2"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261205-config-1"></script><script src="js/sharepoint-sync.js?v=20261205-checkpoints-1"></script><script src="js/transaction-ledger.js?v=20261204-history-1"></script><script src="js/income-projection.js?v=20261205-scope-2"></script><script src="js/configuration-sync.js?v=20261205-config-1"></script><script src="js/dividend-reference.js?v=20261205-scope-2"></script><script src="js/action-feedback.js?v=20261205-feedback-2"></script><script src="js/dashboard-income.js?v=20261205-1"></script></body></html>
