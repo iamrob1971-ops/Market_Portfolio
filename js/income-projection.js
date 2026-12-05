@@ -48,7 +48,7 @@
    const btn=node(td,"button",(expanded.has(k)?"▾ ":"▸ ")+name);btn.type="button";btn.className="btn secondary";btn.setAttribute("aria-expanded",String(expanded.has(k)));
    node(tr,"td",usd(sum(rows.filter(x=>x.r.h.kind!=="money"),x=>x.usd)));node(tr,"td",usd(sum(rows.filter(x=>x.r.h.kind==="money"),x=>x.usd)));node(tr,"td",usd(sum(rows,x=>x.usd)));
    const detail=node(body,"tr");detail.hidden=!expanded.has(k);detail.style.display=detail.hidden?"none":"";const cell=node(detail,"td");cell.colSpan=4;
-   if(rows.length)tbl(cell,["Security","Broker / account","Shares","Div/share","Expected USD","Timing / rate source"],rows.sort((a,b)=>a.r.ticker.localeCompare(b.r.ticker)).map(x=>[x.r.ticker,broker(x.r.a)+" · "+x.r.a.name,String(Number(x.r.q.toFixed(6)))+(x.r.h.reportedQuantity!==undefined?" (adjusted)":""),native(x.perShare,x.r.payCurrency),usd(x.usd)+(x.r.payCurrency!=="USD"?" ("+native(x.native,x.r.payCurrency)+")":""),x.date+" · "+x.r.timing+" · "+x.r.source]));else node(cell,"p","No scheduled distributions in this month.");
+   if(rows.length)tbl(cell,["Security","Broker / account","Shares","Div/share","Expected USD","Timing / rate source"],rows.sort((a,b)=>a.r.ticker.localeCompare(b.r.ticker)).map(x=>[x.r.ticker,broker(x.r.a)+" · "+x.r.a.name,String(Number(x.r.q.toFixed(6)))+(x.r.h.reportedQuantity!==undefined?" (adjusted)":""),native(x.perShare,x.r.payCurrency),usd(x.usd)+(x.r.payCurrency!=="USD"?" ("+native(x.native,x.r.payCurrency)+")":""),x.date+(x.exDate?" · ex "+x.exDate:"")+" · "+x.r.timing+" · "+x.r.source]));else node(cell,"p","No scheduled distributions in this month.");
    btn.onclick=()=>{if(expanded.has(k))expanded.delete(k);else expanded.add(k);detail.hidden=!expanded.has(k);detail.style.display=detail.hidden?"none":"";btn.textContent=(detail.hidden?"▸ ":"▾ ")+name;btn.setAttribute("aria-expanded",String(!detail.hidden));};
   }
   if(unplanned.length){const tr=node(body,"tr");node(tr,"td","Unscheduled annual estimate");node(tr,"td","—");node(tr,"td","—");node(tr,"td",usd(unplannedUSD));}
@@ -108,6 +108,8 @@
   const ticker=sym(h),currency=cur(h),q=Number(h.quantity);
   const p=(s.dividends||[]).find(p=>p.holdingId===h.id);
   const f=currency==="USD"&&!/\.(OL|XOSE)$/.test(ticker)?(s.incomeProjectionRates?.[ticker]||s.watchlistFundamentals?.[ticker]):null;
+  const refKey=currency==="USD"?"dividend:"+ticker.replace(/\.(XOSE|OL)$/,"")+":US:USD":currency==="NOK"?"dividend:"+ticker.replace(/\.(XOSE|OL)$/,"")+":XOSE:NOK":null;
+  const ref=s.dividendReferences?.[refKey];
   const match=history.filter(r=>r.includeInReporting&&!r.review&&["DIVIDEND","MONEY_MARKET_INCOME"].includes(r.category)&&Number(r.amount)>0&&String(r.symbol||"").toUpperCase()===ticker&&String(r.raw?.instrumentCurrency||r.currency||"").toUpperCase()===currency&&/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&r.date<=today);
   const dates=[...new Set(match.map(r=>r.date))].sort();
   const months=[...new Set(dates.map(d=>Number(d.slice(0,4))*12+Number(d.slice(5,7))-1))];
@@ -116,7 +118,7 @@
   let annual=null,frequency=null,source="",payCurrency=currency,anchor=null,timing="",rateAsOf=null;
   if(p&&valid(p.perShare)&&Number(p.perShare)>=0&&[1,2,4,12].includes(Number(p.frequency))){
    frequency=Number(p.frequency);annual=Number(p.perShare)*frequency;payCurrency=p.currency||"USD";source="Saved profile";anchor=/^\d{4}-\d{2}-\d{2}$/.test(p.nextDate||"")?p.nextDate:null;
-  }else if(f){
+  }else if(ref&&ref.status==="non-paying"){annual=0;source="Reviewed reference";}else if(ref&&ref.status==="active"&&valid(ref.annualDividend)&&ref.annualDividend>0){annual=ref.annualDividend;source="Reviewed reference";rateAsOf=ref.reviewedAt;}else if(f){
    if(valid(f.annualDividend)&&Number(f.annualDividend)>0){annual=Number(f.annualDividend);source=f.source||"Cached annual dividend";}
    else if(valid(f.dividendYieldPct)&&Number(f.dividendYieldPct)>0&&Number(f.referencePrice||h.price)>0){annual=Number(f.dividendYieldPct)/100*Number(f.referencePrice||h.price);source=(f.source||"Cached")+" yield estimate";}
    else if(f.verifiedZero===true){annual=0;source="Provider reported zero";}
@@ -124,8 +126,9 @@
   }
   if(annual===0){zero.push({h,a});continue;}
   if(!(annual>0)){missing.push({h,a,reason:"No verified per-share amount or yield"});continue;}
-  if(!frequency)frequency=h.kind==="money"?12:historicalStep?12/historicalStep:null;
-  if(anchor)timing="Profile date";
+  const referenceMonths=(!p&&ref?.status==="active"&&ref.paymentMonths?.length)?ref.paymentMonths:null;
+  if(!frequency)frequency=referenceMonths?referenceMonths.length:h.kind==="money"?12:historicalStep?12/historicalStep:null;
+  if(referenceMonths){anchor=ref.nextPayDate||dates.at(-1)||`${year}-12-15`;timing="Reviewed typical payment months · estimated";}else if(anchor)timing="Profile date";
   else if(dates.length&&frequency){anchor=dates.at(-1);timing="Historical payment timing";}
   else if(frequency){anchor=`${year}-12-15`;timing="Assumed payment months";}
   else timing="Timing unavailable";
@@ -133,7 +136,7 @@
   const base={h,a,ticker,q,payCurrency,source,timing,rateAsOf,annualNative:q*annual,annualUSD:fx===null?null:q*annual*fx,frequency,events:[],remainingEvents:[]};
   if(frequency&&anchor){
    const step=12/frequency,am=Number(anchor.slice(5,7))-1,ad=Number(anchor.slice(8,10));
-   function events(y){return Array.from({length:12},(_,m)=>m).filter(m=>((m-am)%step+step)%step===0).map(m=>({date:date(y,m,ad),perShare:annual/frequency,native:q*annual/frequency,usd:fx===null?null:q*annual/frequency*fx}));}
+   function events(y){return Array.from({length:12},(_,m)=>m).filter(m=>referenceMonths?referenceMonths.includes(m+1):((m-am)%step+step)%step===0).map(m=>({date:referenceMonths&&ref.nextPayDate?.startsWith(y+"-"+String(m+1).padStart(2,"0"))?ref.nextPayDate:date(y,m,ad),exDate:referenceMonths&&ref.nextPayDate?.startsWith(y+"-"+String(m+1).padStart(2,"0"))?ref.nextExDate:null,perShare:annual/frequency,native:q*annual/frequency,usd:fx===null?null:q*annual/frequency*fx}));}
    base.events=events(year);base.remainingEvents=events(Number(today.slice(0,4))).filter(e=>e.date>today);
   }
   records.push(base);
