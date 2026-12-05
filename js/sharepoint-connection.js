@@ -25,8 +25,8 @@ async function get(url,access){const u=new URL(url);if(u.origin!=="https://graph
 async function pages(url,access){const out=[];while(url){const data=await get(url,access);out.push(...(data.value||[]));url=data["@odata.nextLink"]||null}return out}
 function typeMatches(column,type){if(type==="text:multi")return !!column.text&&column.text.allowMultipleLines===true;if(type==="text")return !!column.text&&column.text.allowMultipleLines!==true;return !!column[type]}
 function renderResult(name,lines,ok){const card=document.createElement("div");card.className="card";const h=document.createElement("h3");h.textContent=(ok?"✓ ":"Review: ")+name;card.append(h);for(const line of lines){const p=document.createElement("p");p.className="muted";p.textContent=line;card.append(p)}el("marketSpResults").append(card)}
-el("marketSpConnect").onclick=async()=>{busy=true;controls();try{const result=await ensureApp().loginPopup({scopes,prompt:"select_account"});account=result.account;if(!account)throw Error("No signed-in account returned.");status("Connected. Select Verify lists and schema.")}catch(e){account=null;status("Sign-in failed: "+(e.errorCode||e.message||"Unknown error"))}finally{busy=false;controls()}};
-el("marketSpDisconnect").onclick=async()=>{busy=true;controls();try{if(app&&account)await app.logoutPopup({account,postLogoutRedirectUri:REDIRECT,mainWindowRedirectUri:REDIRECT});account=null;el("marketSpResults").replaceChildren();status("Disconnected.")}catch(e){status("Disconnect failed. Close this tab to clear its session cache.")}finally{busy=false;controls()}};
+el("marketSpConnect").onclick=async()=>{busy=true;controls();try{const result=await ensureApp().loginPopup({scopes,prompt:"select_account"});account=result.account;if(!account)throw Error("No signed-in account returned.");status("Connected. Loading portfolio configuration automatically.")}catch(e){account=null;status("Sign-in failed: "+(e.errorCode||e.message||"Unknown error"))}finally{busy=false;controls();if(account)window.dispatchEvent(new Event("market-sp-connected"));}};
+el("marketSpDisconnect").onclick=async()=>{busy=true;controls();try{if(app&&account)await app.logoutPopup({account,postLogoutRedirectUri:REDIRECT,mainWindowRedirectUri:REDIRECT});account=null;el("marketSpResults").replaceChildren();status("Disconnected.");window.dispatchEvent(new Event("market-sp-disconnected"))}catch(e){status("Disconnect failed. Close this tab to clear its session cache.")}finally{busy=false;controls()}};
 el("marketSpVerify").onclick=async()=>{busy=true;controls();el("marketSpResults").replaceChildren();status("Checking site and list metadata…");try{const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access);const lists=await pages(BASE+"/sites/"+encodeURIComponent(site.id)+"/lists?$select=id,name,displayName",access);let passed=0;
 for(const [name,expected] of Object.entries(schema)){const list=lists.find(x=>x.name===name||x.displayName===name);if(!list){renderResult(name,["List not found."],false);continue}
 try{const columns=await pages(BASE+"/sites/"+encodeURIComponent(site.id)+"/lists/"+encodeURIComponent(list.id)+"/columns",access);const byName=new Map(columns.map(c=>[c.name,c]));const problems=[];for(const [field,type] of Object.entries(expected)){const c=byName.get(field);if(!c)problems.push("Missing internal field: "+field);else if(!typeMatches(c,type))problems.push("Unexpected data type: "+field+" (expected "+type+")");}
@@ -35,6 +35,24 @@ const ok=problems.length===0;if(ok)passed++;renderResult(name,["List GUID: "+lis
 status("Verified "+passed+" of 4 list schemas. No list records were read or changed.")}catch(e){status("Verification failed: "+e.message)}finally{busy=false;controls()}};
 
 window.MarketSharePoint={
+ isConnected:()=>!!account,
+ // Independent configuration list; existing AI/transaction synchronization is unchanged.
+ async configurations(work){
+  if(busy||!account)throw Error("Connect to Microsoft first, and finish any active SharePoint operation.");
+  busy=true;controls();
+  try{
+   const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access),path=BASE+"/sites/"+encodeURIComponent(site.id)+"/lists/b526bbe1-ea5e-49a0-bfbb-a950f098c781";
+   const list=await get(path+"?$select=id,name,displayName",access);
+   if(list.id.toLowerCase()!=="b526bbe1-ea5e-49a0-bfbb-a950f098c781"||![list.name,list.displayName].includes("Market_Portfolio_State"))throw Error("Unexpected configuration list identity.");
+   const cols=new Map((await pages(path+"/columns",access)).map(c=>[c.name,c]));
+   const expected={Title:"text",ConfigKey:"text",ConfigType:"text",ConfigData:"text:multi",SchemaVersion:"number",Revision:"number",LastSyncedAt:"dateTime",Description:"text"};
+   for(const [field,type] of Object.entries(expected))if(!cols.has(field)||!typeMatches(cols.get(field),type))throw Error("Market_Portfolio_State: missing or invalid column "+field);
+   const key=cols.get("ConfigKey");if(!key.required||!key.enforceUniqueValues)throw Error("ConfigKey must be required and enforce unique values.");
+   if(cols.get("ConfigData").text.appendChangesToExistingText===true||cols.get("ConfigData").text.textType&&cols.get("ConfigData").text.textType!=="plain")throw Error("ConfigData must be plain text without append changes.");
+   async function write(url,method,body,etag){const headers={Authorization:"Bearer "+access,"Content-Type":"application/json"};if(etag)headers["If-Match"]=etag;const res=await fetch(url,{method,headers,body:JSON.stringify(body)});if(!res.ok)throw Error(res.status===412?"Configuration changed in SharePoint; re-read before editing again.":"Configuration write failed (HTTP "+res.status+").");return res.status===204?null:res.json();}
+   return await work({read:()=>pages(path+"/items?$expand=fields&$top=200",access),insert:fields=>write(path+"/items","POST",{fields}),patch:(id,etag,fields)=>{if(!etag||etag==="*")throw Error("Missing configuration version; refusing overwrite.");return write(path+"/items/"+encodeURIComponent(id)+"/fields","PATCH",fields,etag);}});
+  }finally{busy=false;controls()}
+ },
  // Dedicated ledger discovery; does not alter existing list schemas.
  async transactions(work){
   if(busy||!account)throw Error("Connect to Microsoft first, and finish any active operation.");
