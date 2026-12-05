@@ -100,7 +100,7 @@
  for(const id of ["ip-broker","ip-account","ip-security"])el(id).onchange=renderProjection;
  el("ip-year").onchange=()=>{modeYear=Number(el("ip-year").value);renderProjection();};
  el("ip-rates").onclick=()=>void refreshRates(true);el("ip-history").onclick=()=>void loadHistory();
- window.marketIncomeProjection={update,model,missingReferenceKeys(){const all=model(state,history,modeYear,today());const key=window.marketDividendReference?.key;return key?[...new Set([...all.missing.map(x=>x.h),...all.records.filter(x=>!x.frequency).map(x=>x.h)].map(key).filter(Boolean))]:null;}};update();
+ window.marketIncomeProjection={update,model,dashboardTotals(scope){const ids=new Set(scope.map(a=>a.id)),recon=cashReconciliation(state),hs=state.holdings.filter(h=>ids.has(h.accountId)).map(h=>{const x=recon.byHolding.get(h.id);return x?{...h,quantity:x.quantity}:h;});const x=model({...state,holdings:hs},history,yearNow(),today());const records=x.records.filter(r=>r.h.kind!=="money");return {value:records.length?sum(records,r=>r.annualUSD):x.zero.length?0:null,partial:x.missing.some(r=>r.h.kind!=="money")||records.some(r=>r.annualUSD===null)};},missingReferenceKeys(){const all=model(state,history,modeYear,today());const key=window.marketDividendReference?.key;return key?[...new Set([...all.missing.map(x=>x.h),...all.records.filter(x=>!x.frequency).map(x=>x.h)].map(key).filter(Boolean))]:null;}};update();
 })(function projectionModel(s,history,year,today){
  const sym=h=>String(h.symbol||"").trim().toUpperCase();
  const cur=h=>String(h.currency||"USD").toUpperCase();
