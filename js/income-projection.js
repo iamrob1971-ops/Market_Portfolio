@@ -22,8 +22,13 @@
   if(!active)return;
   try{renderProjectionBody()}catch(e){console.error("Income projection",e);const root=el("ip-output");root.replaceChildren();node(root,"p","Projection could not render: "+e.message+". Saved holdings and dividend references are retained.").className="note";}
  }
+ function projectionFor(data,selected,year,reconciliation=cashReconciliation(data)){
+  const adjusted=selected.map(h=>{const a=reconciliation.byHolding.get(h.id);return a?{...h,quantity:a.quantity,reportedQuantity:h.quantity}:h;});
+  const result=model({...data,holdings:adjusted},history,year,today());
+  return {...result,annual:sum(result.records,r=>r.annualUSD),partial:result.missing.length>0||result.records.some(r=>r.annualUSD===null)};
+ }
  function renderProjectionBody(){
-  const data=state,acc=data.accounts||[],hold=(data.holdings||[]).filter(h=>Number(h.quantity)>0);
+  const data=state,acc=accounts(),hold=(data.holdings||[]).filter(h=>Number(h.quantity)>0);
   options("ip-broker",[...new Set(acc.map(broker))].sort().map(b=>[b,b]),"All brokerages");
   const b=el("ip-broker").value,aa=acc.filter(a=>b==="all"||broker(a)===b);
   options("ip-account",aa.map(a=>[a.id,broker(a)+" · "+a.name]),"All accounts");
@@ -31,14 +36,14 @@
   options("ip-security",[...new Map(hh.map(h=>[key(h),h.symbol+" ("+(h.currency||"USD")+")"])).entries()].sort((a,b)=>a[1].localeCompare(b[1])),"All securities");
   const years=[yearNow(),yearNow()+1,yearNow()+2];options("ip-year",years.map(y=>[String(y),String(y)]));el("ip-year").value=String(modeYear);
   const sec=el("ip-security").value,selected=hh.filter(h=>sec==="all"||key(h)===sec);
-  const reconciliation=cashReconciliation(data),adjusted=selected.map(h=>{const a=reconciliation.byHolding.get(h.id);return a?{...h,quantity:a.quantity,reportedQuantity:h.quantity}:h;});
-  const result=model({...data,holdings:adjusted},history,modeYear,today()),rr=result.records,root=el("ip-output");root.replaceChildren();
-  const annual=sum(rr,r=>r.annualUSD),remaining=sum(rr,r=>sum(r.remainingEvents,e=>e.usd)),unplanned=rr.filter(r=>!r.frequency),unplannedUSD=sum(unplanned,r=>r.annualUSD),missingFX=rr.filter(r=>r.annualUSD===null);
+  const reconciliation=cashReconciliation(data);
+  const result=projectionFor(data,selected,modeYear,reconciliation),rr=result.records,root=el("ip-output");root.replaceChildren();
+  const annual=result.annual,remaining=sum(rr,r=>sum(r.remainingEvents,e=>e.usd)),unplanned=rr.filter(r=>!r.frequency),unplannedUSD=sum(unplanned,r=>r.annualUSD),missingFX=rr.filter(r=>r.annualUSD===null);
   const grid=node(root,"div");grid.className="grid";
   for(const [title,v,sub] of [[modeYear+" full-year projection",annual,"Current shares held for a full calendar year"],["Average monthly",annual/12,"Annual estimate / 12"],["Remaining in "+yearNow(),remaining,"After "+today()+" through December 31; scheduled estimates only"]]){
    const c=node(grid,"div");c.className="card";node(c,"small",title);node(c,"div",usd(v)).className="metric";node(c,"small",sub);
   }
-  node(root,"p",rr.length+" projected position(s) · "+result.zero.length+" zero-payout position(s) omitted · "+result.missing.length+" missing rate(s) · "+missingFX.length+" missing FX · "+unplanned.length+" unscheduled. Scope: selected accounts, independent of dashboard owner filter. Remaining-year estimates use expected dates, not a reconciliation to actual receipts; ex-date eligibility is not checked.").className="muted";
+  node(root,"p",rr.length+" projected position(s) · "+result.zero.length+" zero-payout position(s) omitted · "+result.missing.length+" missing rate(s) · "+missingFX.length+" missing FX · "+unplanned.length+" unscheduled. Scope: selected owner, brokerage and account filters. Full-year estimate includes money market distributions. Remaining-year estimates use expected dates, not a reconciliation to actual receipts; ex-date eligibility is not checked.").className="muted";
   const selectedIds=new Set(selected.map(h=>h.id)),scopeIds=new Set(selected.map(h=>h.accountId)),reconciled=reconciliation.accounts.filter(a=>scopeIds.has(a.accountId)),deducted=[...reconciliation.byHolding].filter(([id])=>selectedIds.has(id)).reduce((n,[,a])=>n+a.deduction,0);
   if(deducted>0)node(root,"p","Money market projection uses adjusted earning balances: "+usd(deducted)+" estimated Fidelity cash reconciliation deduction. Original broker shares and basis are unchanged.").className="muted";
   node(root,"h3","Margin interest expense · separate from gross income");
@@ -100,7 +105,7 @@
  for(const id of ["ip-broker","ip-account","ip-security"])el(id).onchange=renderProjection;
  el("ip-year").onchange=()=>{modeYear=Number(el("ip-year").value);renderProjection();};
  el("ip-rates").onclick=()=>void refreshRates(true);el("ip-history").onclick=()=>void loadHistory();
- window.marketIncomeProjection={update,model,dashboardTotals(scope){const ids=new Set(scope.map(a=>a.id)),recon=cashReconciliation(state),hs=state.holdings.filter(h=>ids.has(h.accountId)).map(h=>{const x=recon.byHolding.get(h.id);return x?{...h,quantity:x.quantity}:h;});const x=model({...state,holdings:hs},history,yearNow(),today());const records=x.records.filter(r=>r.h.kind!=="money");return {value:records.length?sum(records,r=>r.annualUSD):x.zero.length?0:null,partial:x.missing.some(r=>r.h.kind!=="money")||records.some(r=>r.annualUSD===null)};},missingReferenceKeys(){const all=model(state,history,modeYear,today());const key=window.marketDividendReference?.key;return key?[...new Set([...all.missing.map(x=>x.h),...all.records.filter(x=>!x.frequency).map(x=>x.h)].map(key).filter(Boolean))]:null;}};update();
+ window.marketIncomeProjection={update,model,dashboardTotals(scope){const ids=new Set(scope.map(a=>a.id)),hs=state.holdings.filter(h=>ids.has(h.accountId)&&Number(h.quantity)>0);const x=projectionFor(state,hs,modeYear);return {value:x.records.length||x.zero.length||!hs.length?x.annual:null,partial:x.partial,year:modeYear};},missingReferenceKeys(){const all=model(state,history,modeYear,today());const key=window.marketDividendReference?.key;return key?[...new Set([...all.missing.map(x=>x.h),...all.records.filter(x=>!x.frequency).map(x=>x.h)].map(key).filter(Boolean))]:null;}};update();
 })(function projectionModel(s,history,year,today){
  const sym=h=>String(h.symbol||"").trim().toUpperCase();
  const cur=h=>String(h.currency||"USD").toUpperCase();
