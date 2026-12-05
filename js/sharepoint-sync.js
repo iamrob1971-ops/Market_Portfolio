@@ -22,20 +22,22 @@ function same(a,b,name){const ignored=new Set(name===T?["MessageCount","UpdatedA
 function remoteMap(items,name){const map=new Map();for(const item of items){const f=item.fields||{},k=f[keys[name]];if(!valid(k))continue;if(map.has(k))throw Error("Duplicate remote ID in "+name);map.set(k,f)}return map}
 let running=false;
 async function sync(direction){
- if(running||!db)return;const names=selected();if(!names.length){report("Select at least one category.");return}running=true;$("spUpload").disabled=$("spDownload").disabled=true;let transferred=0;
+ if(running||!db)return;const names=selected();if(!names.length){report("Select at least one category.");return}running=true;$("spUpload").disabled=$("spDownload").disabled=true;let transferred=0,removed=0;
  try{await MarketSharePoint.run(async api=>{
   const original=state,locals=local(),remote={};for(const n of names)remote[n]=remoteMap(await api.read(n),n);
   if(state!==original)throw Error("Local records were restored during preview. Retry.");
+  const known=new Set(state.syncedCheckpointIds||[]),removedIds=new Set();
+  if(names.includes(C)){for(const f of locals[C]){const r=remote[C].get(f.CheckpointId);if(r?.IsDeleted===true||(!r&&known.has(f.CheckpointId)))removedIds.add(f.CheckpointId);}}
   const missing={},conflicts=[];for(const n of names){const lm=new Map(locals[n].map(f=>[f[keys[n]],f]));missing[n]=[];for(const f of locals[n]){const other=remote[n].get(f[keys[n]]);if(other&&!same(f,other,n))conflicts.push(n+" / "+f[keys[n]])}
-   if(direction==="upload")missing[n]=locals[n].filter(f=>!remote[n].has(f[keys[n]]));else missing[n]=[...remote[n].values()].filter(f=>!f.IsDeleted&&!lm.has(f[keys[n]]));
+   if(direction==="upload")missing[n]=locals[n].filter(f=>!remote[n].has(f[keys[n]])&&!(n===C&&removedIds.has(f.CheckpointId)));else missing[n]=[...remote[n].values()].filter(f=>!f.IsDeleted&&!lm.has(f[keys[n]]));
   }
-  const summary=names.map(n=>n+": "+missing[n].length+" missing").join("\n")+"\nExisting differing records: "+conflicts.length+"\n"+conflicts.slice(0,20).join("\n");
-  report(summary);if(!confirm((direction==="upload"?"Upload":"Retrieve")+" missing records only?\n\n"+summary+"\n\nExisting records will not be overwritten. Ensure you have permission to share selected research text or financial summaries."))return;
+  const summary=names.map(n=>n+": "+missing[n].length+" missing").join("\n")+(removedIds.size?"\n"+removedIds.size+" previously synchronized checkpoint(s) deleted in SharePoint will "+(direction==="download"?"be removed locally.":"not be uploaded again."):"")+"\nExisting differing records: "+conflicts.length+"\n"+conflicts.slice(0,20).join("\n");
+  report(summary);if(!confirm((direction==="upload"?"Upload":"Retrieve")+" missing records only?\n\n"+summary+"\n\nExisting records will not be overwritten. Previously synchronized checkpoints deleted in SharePoint may be removed locally as listed above. Ensure you have permission to share selected research text or financial summaries."))return;
   if(direction==="upload"){for(const n of names){for(const f of missing[n]){if(n===M&&(!remote[T]?.has(f.ThreadId)||remote[T].get(f.ThreadId).IsDeleted))continue;await api.insert(n,f);remote[n].set(f[keys[n]],f);transferred++}}}
   else{
    if(state!==original)throw Error("Local records changed by restore. Retry.");
    const old={aiThreads:state.aiThreads,aiPrompts:state.aiPrompts,snapshots:state.snapshots};
-   const ts=structuredClone(state.aiThreads||[]),ps=structuredClone(state.aiPrompts||[]),ss=structuredClone(state.snapshots||[]);
+   const ts=structuredClone(state.aiThreads||[]),ps=structuredClone(state.aiPrompts||[]),ss=structuredClone(state.snapshots||[]).filter(x=>!(x.filter==="mine"&&removedIds.has(x.id)));removed=(state.snapshots||[]).length-ss.length;
    for(const f of missing[T]||[]){if(ts.some(t=>t.threadId===f.ThreadId)||!["security","portfolio","market"].includes(f.TopicType)||!valid(f.TopicKey))continue;ts.push({threadId:f.ThreadId,topicType:f.TopicType,topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),forkedFrom:f.ForkedFrom||undefined,archived:!!f.IsArchived,lastUsedModel:f.LastModel||null,tierPreference:f.Tier||"local",revision:f.Revision||1,syncState:"local",messages:[]});transferred++}
    for(const f of (missing[M]||[]).sort((a,b)=>Number(a.SequenceNo)-Number(b.SequenceNo))){const t=ts.find(t=>t.threadId===f.ThreadId);if(!t||f.IncludedPosition||!["user","note","assistant"].includes(f.MessageRole)||t.messages.some(m=>m.messageId===f.MessageId))continue;t.messages.push({messageId:f.MessageId,role:f.MessageRole,content:str(f.MessageText,60000),createdAt:date(f.CreatedAt)||stamp(),source:f.SourceReference||"",sourceDate:f.SourceDate?str(f.SourceDate,10):null,contextScope:f.ContextScope,includedPosition:false,status:f.MessageStatus,model:f.Model||"",tier:f.Tier||"local"});transferred++}
    for(const f of missing[C]||[]){if(f.PortfolioGroup!=="mine"||f.CurrencyCode!=="USD"||!date(f.CapturedAt)||ss.some(s=>s.id===f.CheckpointId))continue;ss.push({id:f.CheckpointId,date:date(f.CapturedAt),capturedAt:date(f.CapturedAt),type:f.CheckpointType==="monthly"?"monthly":"manual",monthKey:f.MonthKey,filter:"mine",total:num(f.ReportedValue),reportedValue:num(f.ReportedValue),estimatedValue:num(f.EstimatedValue),marketAdjustment:num(f.MarketAdjustment),cash:num(f.CashValue),estimatedPnl:num(f.UnrealizedPnL),income:num(f.EstimatedAnnualDividends),coveragePercent:num(f.CoveragePercent)});transferred++}
@@ -43,7 +45,8 @@ async function sync(direction){
    ss.sort((a,b)=>String(a.capturedAt||a.date).localeCompare(String(b.capturedAt||b.date)));
    Object.assign(state,{aiThreads:ts,aiPrompts:ps,snapshots:ss});try{await save()}catch(e){Object.assign(state,old);throw e}window.dispatchEvent(new Event("market-portfolio-sync-complete"));refreshPrompts();
   }
-  report(summary+"\n\nConfirmed "+transferred+" records "+(direction==="upload"?"inserted":"retrieved and saved locally")+". No existing records overwritten. Last successful operation: "+stamp());
+  if(names.includes(C)){for(const [k,f] of remote[C])if(f.PortfolioGroup==="mine"&&f.CurrencyCode==="USD"&&!f.IsDeleted)known.add(k);state.syncedCheckpointIds=[...known];await save();}
+  report(summary+"\n\n"+(removed?removed+" deleted checkpoint(s) removed locally.\n":"")+"Confirmed "+transferred+" records "+(direction==="upload"?"inserted":"retrieved and saved locally")+". No existing records overwritten. Last successful operation: "+stamp());
  })}catch(e){report("Operation stopped: "+e.message+"\nConfirmed transfers before stop: "+transferred+". Re-run preview to reconcile partial results.")}finally{running=false;$("spUpload").disabled=$("spDownload").disabled=false}
 }
 function refreshPrompts(){const select=$("spPromptSelect"),v=select.value;select.replaceChildren(new Option("New prompt",""));for(const p of state.aiPrompts||[])select.add(new Option(p.title,p.promptId));select.value=v}
