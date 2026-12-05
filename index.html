@@ -241,7 +241,7 @@ function sortedHoldings(rows){
   case "shares":return Number(h.quantity);
   case "volume":return usableMarketQuote(h)?.totalVolume??null;
   case "dayPct":{const p=Number(holdingPrior(h));return p>0?(effectivePrice(h)-p)/p*100:null}
-  case "marketValue":return estimatedValue(h);
+  case "marketValue":return reportingHoldingValue(h);
   case "pnl":return estimatedProfit(h);
   default:return null;
  }};
@@ -292,7 +292,7 @@ const fxFor=h=>!foreignHolding(h)?1:h.fx?.currency===h.currency&&Number(h.fx.usd
 const toUSD=(h,n)=>n==null||fxFor(h)==null?null:Number(n)*fxFor(h);
 const nativeValue=h=>h.brokerPriceMissing?null:Number.isFinite(Number(h.marketValue))&&h.marketValue!==null&&h.marketValue!==undefined?Number(h.marketValue):h.quantity*h.price;
 const value=h=>toUSD(h,nativeValue(h)),basisUSD=h=>toUSD(h,h.basis),profit=h=>h.basis==null||value(h)==null||basisUSD(h)==null?null:value(h)-basisUSD(h);
-const dividends=h=>{let d=state.dividends.find(x=>x.holdingId===h.id);if(!d)return 0;const n=Number(h.quantity)*Number(d.perShare)*Number(d.frequency),c=d.currency||"USD";return c==="USD"?n:c===h.currency?toUSD(h,n):null};
+const dividends=h=>{let d=state.dividends.find(x=>x.holdingId===h.id);if(!d)return 0;const n=Number(holdingCashAdjustment(h)?.quantity??h.quantity)*Number(d.perShare)*Number(d.frequency),c=d.currency||"USD";return c==="USD"?n:c===h.currency?toUSD(h,n):null};
 const cashFor=id=>{const a=state.accounts.find(a=>a.id===id);return Number((["usbank","ibkr"].includes(a?.connected?.brokerKey)?a.connected.cashForTotals:a?.connected?.provider==="schwab"?a.connected.reportedCash:state.cash.find(c=>c.accountId===id)?.amount)||0)};
 function holdingAmount(h,usd,native){
  if(!foreignHolding(h))return usd==null?"—":money(usd);
@@ -318,6 +318,26 @@ function usableMarketQuote(h){
  return q;
 }
 function effectivePrice(h){const q=usableMarketQuote(h);return h.brokerPriceMissing&&!q?null:Number(q?.price??h.price)}
+function cashReconciliation(s){
+ const byHolding=new Map(),accounts=[];
+ const finite=x=>x!==null&&x!==undefined&&x!==""&&Number.isFinite(Number(x));
+ for(const a of s.accounts||[]){
+  const c=a.connected;if(c?.provider!=="snaptrade"||String(a.broker).toLowerCase()!=="fidelity"||!finite(c.reportedEquity))continue;
+  const hs=(s.holdings||[]).filter(h=>h.accountId===a.id);
+  if(!hs.length||hs.some(h=>(h.currency||"USD")!=="USD"||h.brokerPriceMissing||!finite(h.quantity)||!finite(h.price)||Number(h.quantity)<0||Number(h.price)<0))continue;
+  const val=h=>finite(h.marketValue)?Number(h.marketValue):Number(h.quantity)*Number(h.price);
+  const gross=hs.reduce((n,h)=>n+val(h),0),funds=hs.filter(h=>h.kind==="money"&&val(h)>0&&Number(h.quantity)>0),sweep=funds.reduce((n,h)=>n+val(h),0);
+  if(!finite(c.reconstructedPositionValue)||Math.abs(gross-Number(c.reconstructedPositionValue))>Math.max(.05,gross*1e-8))continue;
+  const gap=Math.max(0,gross-Number(c.reportedEquity));
+  if(gap<.01)continue;
+  const deduction=Math.min(gap,sweep),residual=Math.max(0,gap-deduction);
+  for(const h of funds){const reduction=deduction*val(h)/sweep;byHolding.set(h.id,{reported:val(h),adjusted:Math.max(0,val(h)-reduction),deduction:reduction,quantity:Number(h.quantity)*(1-deduction/sweep)});}
+  accounts.push({accountId:a.id,name:a.name,gross,sweep,deduction,residual,reportedCash:finite(c.reportedCash)?Number(c.reportedCash):null,cashOrMargin:c.cashOrMargin||null});
+ }
+ return {byHolding,accounts};
+}
+function holdingCashAdjustment(h){return h.kind==="money"?cashReconciliation(state).byHolding.get(h.id):null}
+function reportingHoldingValue(h){return holdingCashAdjustment(h)?.adjusted??estimatedValue(h)}
 function estimatedValue(h){return toUSD(h,estimatedNativeValue(h))}
 function estimatedProfit(h){const v=estimatedValue(h);return basisUSD(h)==null||v==null?null:v-basisUSD(h)}
 function marketEstimate(accs=accounts()){
@@ -465,7 +485,7 @@ function renderDashboardHoldings(){
  const dayRows=dayEligible.filter(h=>Number(holdingPrior(h))>0&&effectivePrice(h)!=null&&fxFor(h)!=null);
  const totalDay=dayRows.reduce((sum,h)=>sum+(effectivePrice(h)-Number(holdingPrior(h)))*Number(h.quantity)*fxFor(h),0);
  const dayBase=dayRows.reduce((sum,h)=>sum+Number(holdingPrior(h))*Number(h.quantity)*fxFor(h),0);
- const totalValue=matchedHoldings.reduce((sum,h)=>sum+estimatedValue(h),0);
+ const totalValue=matchedHoldings.reduce((sum,h)=>sum+reportingHoldingValue(h),0);
  const pnlHoldings=matchedHoldings.filter(h=>estimatedProfit(h)!=null);
  const totalPnl=pnlHoldings.reduce((sum,h)=>sum+estimatedProfit(h),0);
  const columns=holdingColumnDefs.filter(([key])=>holdingColumns().includes(key));
@@ -486,6 +506,7 @@ function renderDashboardHoldings(){
    for(const [key,label] of [["change","Day change"],["positionDay","Position day change (USD)"],["value","Market value"],["pnl","Unrealized P&L"]]){
     const item=document.createElement("span");item.className="summary-item";
     if(key==="change"||key==="positionDay")item.title=dayTitle;
+    if(key==="value")item.title="Sum of displayed positions, with estimated Fidelity cash reconciliation adjustments. Not net account equity; excludes separate cash and residual liabilities.";
     const name=document.createElement("span");name.className="summary-label";name.textContent=label;
     const val=document.createElement("strong");val.className=tone(key);val.textContent=display(key);
     item.append(name,val);ribbon.append(item);
@@ -507,6 +528,8 @@ function renderHoldingTable(rows){
   const action=eligible?'<button type="button" class="ticker-refresh" data-refresh-ticker="'+esc(holdingQuoteKey(h))+'" title="Refresh only '+esc(h.symbol)+' from configured market-data provider" aria-label="Refresh quote for '+esc(h.symbol)+'">↻</button> ':'';
   const quoteTime=q?'<small class="quote-time" title="Quote observed '+esc(new Date(q.asof).toLocaleString())+'">'+esc(new Intl.DateTimeFormat("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(q.asof)))+'</small>':'<small class="quote-time" title="'+esc(h.quoteSource||"Recorded price")+'">Broker snapshot</small>';
   const brokerPrice=["snaptrade","schwab"].includes(h.source)?'Broker price '+money(h.price):'Recorded price '+money(h.price);
+  const adjustment=holdingCashAdjustment(h);
+  const adjustedNote=adjustment&&adjustment.deduction>=.01?'<small class="quote-time" title="'+esc("Broker-reported value "+money(adjustment.reported)+"; estimated reconciliation deduction "+money(adjustment.deduction)+". May include unsettled purchases, liabilities or timing differences. Original shares, basis and P&L unchanged.")+'">Cash adjusted ⓘ</small>':"";
   const cell={
     account:'<span class="holding-account-label">'+esc(label(state.accounts.find(a=>a.id===h.accountId)))+'</span>',
     ticker:'<div class="holding-ticker-layout"><div class="holding-ticker-name"><strong>'+esc(String(h.symbol).replace(/\.XOSE$/i,''))+( /\.XOSE$/i.test(h.symbol)?'<small class="ticker-exchange">.XOSE</small>':'')+'</strong>'+(h.kind==="money"?' <span class="pill holding-money-badge">Money fund</span>':"")+'</div><div class="holding-ticker-refresh">'+action+'</div><div class="holding-ticker-ai">'+'<button type="button" class="market-ai-row" data-ai-holding="'+esc(String(h.symbol||"").toUpperCase())+'" title="Open AI research for '+esc(h.symbol)+'" aria-label="Open AI research for '+esc(h.symbol)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="M19 14v6m-3-3h6M5 3v4M3 5h4"/></svg></button><button type="button" class="holding-note-icon '+(window.marketHasRowNote?.(h.symbol)?"has-note":"")+'" data-row-note="'+esc(h.symbol)+'" title="'+(window.marketHasRowNote?.(h.symbol)?"View saved research note":"Add research note")+' for '+esc(h.symbol)+'" aria-label="'+(window.marketHasRowNote?.(h.symbol)?"View saved research note":"Add research note")+' for '+esc(h.symbol)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/>'+(window.marketHasRowNote?.(h.symbol)?'<path d="m8 10 3 3 5-5"/>':'<path d="M12 7v6m-3-3h6"/>')+'</svg></button>'+'</div></div>',
@@ -516,7 +539,7 @@ function renderHoldingTable(rows){
     previous:prior>0?currencyMoney(prior,h.currency||"USD"):"—",
     change:prior>0&&price!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+currencyMoney(price-prior,h.currency||"USD")+'<small class="quote-time" style="color:inherit">('+pct((price-prior)/prior*100)+')</small></span>':"—",
     positionDay:prior>0&&price!=null&&fxFor(h)!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+holdingAmount(h,toUSD(h,(price-prior)*h.quantity),(price-prior)*h.quantity)+'</span>':"—",
-    value:holdingAmount(h,v,estimatedNativeValue(h)),
+    value:holdingAmount(h,adjustment?.adjusted??v,estimatedNativeValue(h))+adjustedNote,
     basis:holdingAmount(h,basisUSD(h),h.basis),
     pnl:p==null?"—":'<span class="'+(p>=0?"positive":"negative")+'">'+holdingAmount(h,p,estimatedNativeValue(h)==null||h.basis==null?null:estimatedNativeValue(h)-h.basis)+'</span>',
     volume:q?.totalVolume==null?"—":num(q.totalVolume),open:currencyMoney(q?.open,h.currency||"USD"),high:currencyMoney(q?.high,h.currency||"USD"),low:currencyMoney(q?.low,h.currency||"USD"),
@@ -800,4 +823,4 @@ $("dashboardRefreshIndexes").onclick=()=>runDashboardRefresh([()=>window.marketI
 $("dashboardRefreshAll").onclick=()=>runDashboardRefresh([window.marketRefreshFidelity,window.marketRefreshSchwab,window.marketRefreshUSBank,window.marketRefreshIBKR,window.marketPortfolioRefreshPrices,()=>window.marketIndexRefresh?.(),()=>window.marketSpotRefresh?.()]);
 $("dashboardRefreshAccounts").onclick=()=>window.open("https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net/api/brokerage/manage","_blank","noopener,noreferrer");
 load().catch(e=>{console.error(e);alert("Local database unavailable: "+e.message)});
-</script><script src="js/connection-status.js?v=20261201-auth-1"></script><script src="js/transaction-preview.js?v=20261204-history-1"></script><script src="js/dividend-history.js?v=20261204-security-1"></script><script src="js/ai-research.js?v=20261202-draft-launch-2"></script><script src="js/integrations.js?v=20261202-eodhd-3"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/additional-broker-sync.js?v=20261202-ibkr-1"></script><script src="js/live-markets.js?v=20261202-eodhd-2"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261205-config-1"></script><script src="js/sharepoint-sync.js?v=20261205-checkpoints-1"></script><script src="js/transaction-ledger.js?v=20261204-history-1"></script><script src="js/income-projection.js?v=20261204-projection-1"></script><script src="js/action-feedback.js?v=20261204-feedback-1"></script><script src="js/configuration-sync.js?v=20261205-config-1"></script></body></html>
+</script><script src="js/connection-status.js?v=20261201-auth-1"></script><script src="js/transaction-preview.js?v=20261204-history-1"></script><script src="js/dividend-history.js?v=20261204-security-1"></script><script src="js/ai-research.js?v=20261202-draft-launch-2"></script><script src="js/integrations.js?v=20261202-eodhd-3"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/additional-broker-sync.js?v=20261202-ibkr-1"></script><script src="js/live-markets.js?v=20261202-eodhd-2"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261205-config-1"></script><script src="js/sharepoint-sync.js?v=20261205-checkpoints-1"></script><script src="js/transaction-ledger.js?v=20261204-history-1"></script><script src="js/income-projection.js?v=20261205-cash-1"></script><script src="js/action-feedback.js?v=20261204-feedback-1"></script><script src="js/configuration-sync.js?v=20261205-config-1"></script></body></html>
