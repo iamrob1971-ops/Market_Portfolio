@@ -19,6 +19,9 @@
  function tbl(root,headers,rows){const w=node(root,"div");w.className="tablewrap";const t=node(w,"table"),tr=node(node(t,"thead"),"tr");headers.forEach(x=>node(tr,"th",x));const body=node(t,"tbody");for(const vals of rows){const r=node(body,"tr");vals.forEach(v=>node(r,"td",v));}return body;}
  function renderProjection(){
   if(!active)return;
+  try{renderProjectionBody()}catch(e){console.error("Income projection",e);const root=el("ip-output");root.replaceChildren();node(root,"p","Projection could not render: "+e.message+". Saved holdings and dividend references are retained.").className="note";}
+ }
+ function renderProjectionBody(){
   const data=state,acc=data.accounts||[],hold=(data.holdings||[]).filter(h=>Number(h.quantity)>0);
   options("ip-broker",[...new Set(acc.map(broker))].sort().map(b=>[b,b]),"All brokerages");
   const b=el("ip-broker").value,aa=acc.filter(a=>b==="all"||broker(a)===b);
@@ -54,7 +57,7 @@
   if(unplanned.length){const tr=node(body,"tr");node(tr,"td","Unscheduled annual estimate");node(tr,"td","—");node(tr,"td","—");node(tr,"td",usd(unplannedUSD));}
   const total=node(body,"tr");node(total,"td","Full year total");node(total,"td",usd(sum(rr.filter(r=>r.h.kind!=="money"),r=>r.annualUSD)));node(total,"td",usd(sum(rr.filter(r=>r.h.kind==="money"),r=>r.annualUSD)));node(total,"td",usd(annual));
   node(root,"h3","Projected income by security");
-  tbl(root,["Security","Broker / account","Shares","Payments/year","Annual USD","Remaining "+yearNow(),"Rate source"],rr.sort((a,b)=>a.ticker.localeCompare(b.ticker)).map(r=>[r.ticker,broker(r.a)+" · "+r.a.name,String(Number(r.q.toFixed(6)))+(r.h.reportedQuantity!==undefined?" (adjusted)":""),r.frequency||"Unknown",usd(r.annualUSD)+(r.payCurrency!=="USD"?" ("+native(r.annualNative,r.payCurrency)+")":""),r.frequency?usd(r.annualUSD===null?null:sum(r.remainingEvents,e=>e.usd)):"Unknown",r.source+(r.rateAsOf?" · "+r.rateAsOf.slice(0,10):"")]));
+  tbl(root,["Security","Broker / account","Shares","Payments/year","Annual USD","Remaining "+yearNow(),"Rate source"],rr.sort((a,b)=>a.ticker.localeCompare(b.ticker)).map(r=>[r.ticker,broker(r.a)+" · "+r.a.name,String(Number(r.q.toFixed(6)))+(r.h.reportedQuantity!==undefined?" (adjusted)":""),r.frequency||"Unknown",usd(r.annualUSD)+(r.payCurrency!=="USD"?" ("+native(r.annualNative,r.payCurrency)+")":""),r.frequency?usd(r.annualUSD===null?null:sum(r.remainingEvents,e=>e.usd)):"Unknown",r.source+(r.rateAsOf?" · "+String(r.rateAsOf).slice(0,10):"")]));
   if(result.missing.length){const d=node(root,"details");node(d,"summary","Positions needing dividend data ("+result.missing.length+")");tbl(d,["Security","Account","Reason"],result.missing.map(r=>[r.h.symbol,r.a.name,r.reason]));}
   status();
  }
@@ -118,15 +121,16 @@
   let annual=null,frequency=null,source="",payCurrency=currency,anchor=null,timing="",rateAsOf=null;
   if(p&&valid(p.perShare)&&Number(p.perShare)>=0&&[1,2,4,12].includes(Number(p.frequency))){
    frequency=Number(p.frequency);annual=Number(p.perShare)*frequency;payCurrency=p.currency||"USD";source="Saved profile";anchor=/^\d{4}-\d{2}-\d{2}$/.test(p.nextDate||"")?p.nextDate:null;
-  }else if(ref&&ref.status==="non-paying"){annual=0;source="Reviewed reference";}else if(ref&&ref.status==="active"&&valid(ref.annualDividend)&&ref.annualDividend>0){annual=ref.annualDividend;source="Reviewed reference";rateAsOf=ref.reviewedAt;}else if(f){
+  }else if(ref?.overrideRate===true&&valid(ref.annualDividend)&&Number(ref.annualDividend)>=0){annual=Number(ref.annualDividend);source="Manual reference override";rateAsOf=ref.reviewedAt;}else if(f){
    if(valid(f.annualDividend)&&Number(f.annualDividend)>0){annual=Number(f.annualDividend);source=f.source||"Cached annual dividend";}
    else if(valid(f.dividendYieldPct)&&Number(f.dividendYieldPct)>0&&Number(f.referencePrice||h.price)>0){annual=Number(f.dividendYieldPct)/100*Number(f.referencePrice||h.price);source=(f.source||"Cached")+" yield estimate";}
    else if(f.verifiedZero===true){annual=0;source="Provider reported zero";}
    rateAsOf=f.asof||null;
   }
+  if(annual===null&&ref&&["active","non-paying"].includes(ref.status)&&valid(ref.annualDividend)){annual=Number(ref.annualDividend);source="Reviewed reference fallback";rateAsOf=ref.reviewedAt;}
   if(annual===0){zero.push({h,a});continue;}
   if(!(annual>0)){missing.push({h,a,reason:"No verified per-share amount or yield"});continue;}
-  const referenceMonths=(!p&&ref?.status==="active"&&ref.paymentMonths?.length)?ref.paymentMonths:null;
+  const referenceMonths=(!p&&Array.isArray(ref?.paymentMonths)&&ref.paymentMonths.length&&ref.paymentMonths.every(m=>Number.isInteger(m)&&m>=1&&m<=12))?ref.paymentMonths:null;
   if(!frequency)frequency=referenceMonths?referenceMonths.length:h.kind==="money"?12:historicalStep?12/historicalStep:null;
   if(referenceMonths){anchor=ref.nextPayDate||dates.at(-1)||`${year}-12-15`;timing="Reviewed typical payment months · estimated";}else if(anchor)timing="Profile date";
   else if(dates.length&&frequency){anchor=dates.at(-1);timing="Historical payment timing";}
