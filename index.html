@@ -100,10 +100,10 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 .holding-ticker-layout .market-ai-row{margin-left:0;white-space:nowrap}
 
 #dashboard .dashboard-holdings-filters{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:8px 0 12px}
-#dashboardBrokerPills{display:grid;grid-template-columns:max-content repeat(var(--broker-count,5),minmax(74px,max-content));gap:3px 8px;align-items:center;max-width:100%;overflow-x:auto;padding-bottom:2px} #dashboardBrokerPills .broker-row-label{font-size:10px;color:var(--dash-sub);text-align:left;white-space:nowrap;font-weight:600;padding-right:2px} #dashboardBrokerPills .broker-filter-value,#dashboardBrokerPills .broker-filter-income{text-align:center} #dashboardBrokerPills .broker-filter-pill{white-space:nowrap;width:100%}
+#dashboardBrokerPills{display:grid;grid-template-columns:max-content repeat(var(--broker-count,5),minmax(74px,max-content));gap:1px 8px;align-items:center;max-width:100%;overflow-x:auto;padding-bottom:1px} #dashboardBrokerPills .broker-row-label{font-size:10px;color:var(--dash-sub);text-align:left;white-space:nowrap;font-weight:600;padding-right:2px} #dashboardBrokerPills .broker-filter-value,#dashboardBrokerPills .broker-filter-income{text-align:center} #dashboardBrokerPills .broker-filter-pill{white-space:nowrap;width:100%}
 #dashboard .broker-filter-item{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:82px}
 #dashboard .broker-filter-item .broker-filter-pill{width:100%;white-space:nowrap}
- #dashboard .broker-filter-income{font-size:10px;line-height:13px;white-space:nowrap;color:var(--dash-sub);font-variant-numeric:tabular-nums} #dashboard .broker-filter-value{font-size:11px;line-height:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dash-sub)}
+ #dashboard .broker-filter-income{font-size:10px;line-height:12px;white-space:nowrap;color:var(--dash-sub);font-variant-numeric:tabular-nums} #dashboard .broker-filter-value{font-size:11px;line-height:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dash-sub)}
 #dashboard .broker-filter-pill[aria-pressed="true"]+.broker-filter-value{color:var(--dash-text)}
 #dashboard .broker-filter-pill{border:1px solid var(--dash-border);background:var(--dash-card);color:var(--dash-text);border-radius:24px;padding:6px 13px;font-size:13px}
 #dashboard .broker-filter-pill[aria-pressed="true"]{background:var(--dash-accent);border-color:var(--dash-accent);color:white;font-weight:700}
@@ -339,6 +339,35 @@ function cashReconciliation(s){
  }
  return {byHolding,accounts};
 }
+// Estimated idle cash, not margin buying power or settled cash available to withdraw.
+function dashboardAvailableCash(accs=accounts()){
+ const reconciliation=cashReconciliation(state),finite=x=>x!=null&&x!==""&&Number.isFinite(Number(x));
+ let total=0,partial=false,covered=0;
+ for(const a of accs){
+  const hs=state.holdings.filter(h=>h.accountId===a.id),funds=hs.filter(h=>h.kind==="money"),c=a.connected;
+  let fund=0;for(const h of funds){const v=reconciliation.byHolding.get(h.id)?.adjusted??estimatedValue(h);if(!finite(v)){partial=true;continue}fund+=Number(v);}
+  const connected=["snaptrade","schwab"].includes(c?.provider),fidelity=connected&&String(a.broker).toLowerCase()==="fidelity";
+  const recon=reconciliation.accounts.find(r=>r.accountId===a.id);
+  let cash=0;
+  if(!connected)cash=cashFor(a.id);
+  else if(finite(c.reportedCash)){
+   const raw=Number(c.reportedCash);
+   // Fidelity sweep cash is duplicated in positions; other providers can also overlap.
+   if(funds.length){cash=raw<0?raw:0;if(fidelity&&recon)cash=0;else if(!fidelity&&raw>0)partial=true;}
+   else cash=raw;
+  }else partial=true;
+  if(recon?.residual>0)partial=true;
+  if(connected&&c.missingPriceCount>0)partial=true;
+  if(connected&&funds.length&&finite(c.reportedEquity)&&hs.every(h=>!h.brokerPriceMissing&&finite(value(h)))){
+   const nonCash=hs.filter(h=>h.kind!=="money").reduce((n,h)=>n+value(h),0);
+   // Equity is authoritative; never count cash in excess of net residual equity.
+   const residual=Number(c.reportedEquity)-nonCash;
+   if(fund+cash>residual+.05){cash=residual-fund;partial=true;}
+  }
+  total+=Math.max(0,fund+cash);if(!connected||funds.length||finite(c?.reportedCash))covered++;
+ }
+ return {value:covered||!accs.length?total:null,partial};
+}
 function holdingCashAdjustment(h){return h.kind==="money"?cashReconciliation(state).byHolding.get(h.id):null}
 function reportingHoldingValue(h){return holdingCashAdjustment(h)?.adjusted??estimatedValue(h)}
 function estimatedValue(h){return toUSD(h,estimatedNativeValue(h))}
@@ -464,7 +493,7 @@ function renderDashboardFilters(){
   const scope=key?aa.filter(a=>dashboardBrokerKey(a)===key):aa,amount=marketEstimate(scope).estimated;
   const projected=window.marketIncomeProjection?.dashboardTotals(scope),actual=window.marketDashboardIncome?.totals(scope);
   b.onclick=()=>{dashboardBroker=key;$("dashboardAccountFilter").value="";dashboardHoldingsExpanded=false;renderDashboardHoldings()};
-  return {b,amount,projected,actual};
+  return {b,amount,projected,actual,cash:dashboardAvailableCash(scope)};
  });
  const fmtIncome=n=>state.dashboardPrivacyHidden?"****":n==null||!Number.isFinite(n)?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);
  const rowLabel=(v,tip)=>{const s=document.createElement("span");s.className="broker-row-label";s.textContent=v;if(tip)s.title=tip;host.append(s);};
@@ -474,6 +503,7 @@ function renderDashboardFilters(){
  rowLabel("YTD Div","Actual calendar-year security dividends; excludes money market income and interest.");columns.forEach(c=>cell(c.actual?.value,"broker-filter-income","Actual YTD security dividends from SharePoint; * partial/unmatched coverage",c.actual?.partial));
  rowLabel("Projected Annual Income","Same full-year projection as Income, including money market distributions.");const annualLabel=host.lastElementChild;const caption=document.createElement("small");caption.textContent="Based on current portfolio";caption.style.cssText="display:block;font-size:9px;font-weight:400;line-height:10px;margin:0;color:var(--dash-sub)";annualLabel.style.lineHeight="11px";annualLabel.append(caption);columns.forEach(c=>cell(c.projected?.value,"broker-filter-income","Projected annual income (USD), including money market distributions; * missing rate or FX.",c.projected?.partial));
 
+ rowLabel("Cash available","Estimated idle cash and money-market funds, adjusted for overlapping balances and Fidelity reconciliation; excludes margin buying power and is not confirmed settled cash.");columns.forEach(c=>cell(c.cash.value,"broker-filter-income","Estimated idle cash (USD); * incomplete or overlapping broker data. Not buying power or guaranteed deployable cash.",c.cash.partial));
  const sel=$("dashboardAccountFilter"),prior=sel.value,eligible=aa.filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
  sel.replaceChildren(new Option("All accounts",""),...eligible.map(a=>new Option(label(a),a.id)));
  sel.value=eligible.some(a=>a.id===prior)?prior:"";window.marketResearchScopeChanged?.();
@@ -590,7 +620,7 @@ function renderDashboardValue(){
   ["Last Reported",money(t.total)],
   [incompletePnl?"Est. Unrealized P&L (partial)":hs.some(foreignHolding)?"Est. P&L (USD equiv.)":"Est. Unrealized P&L",'<span class="'+(estimatedPnl>=0?"positive":"negative")+'">'+money(estimatedPnl)+'</span>'],
   ["Covered Daily Change",dailySummary],
-  ["Cash + Money Funds",money(t.cash+t.moneyFund)],
+  ["Cash available (est.)",(()=>{const d=dashboardAvailableCash(acc);return d.value==null?"—":money(d.value)+(d.partial?" *":"")})()],
   ["Projected Annual Income",(()=>{const d=window.marketIncomeProjection?.dashboardTotals(acc);return d?.value==null?"—":money(d.value)+(d.partial?" *":"")})()],
   ["Pending Adjustment",money(t.pending)]
  ];
