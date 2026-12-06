@@ -36,6 +36,36 @@ const key=byName.get(ids[name]);if(key&&!key.enforceUniqueValues)problems.push("
 const ok=problems.length===0;if(ok)passed++;renderResult(name,["List GUID: "+list.id,"Expected fields: "+Object.keys(expected).length,...(ok?["All expected names and types matched; unique ID is required and enforced."]:problems)],ok)}catch(e){renderResult(name,[e.message],false)}}
 status("Verified "+passed+" of 4 list schemas. No list records were read or changed.")}catch(e){status("Verification failed: "+e.message)}finally{busy=false;controls()}};
 
+// Separate, on-demand delegated mail consent; never changes SharePoint scopes.
+let mailBusy=false;
+window.MarketMail={
+ account:()=>account?.username||"",
+ async authorize(interactive=false){
+  if(!account||restoring)throw Error("Connect to Microsoft in the SharePoint tab first.");
+  if(mailBusy)throw Error("Mail authorization is already running.");
+  const selected=account,request={account:selected,scopes:["Mail.ReadWrite"]};
+  mailBusy=true;
+  try{
+   const result=interactive?await ensureApp().acquireTokenPopup(request):await ensureApp().acquireTokenSilent(request);
+   if(!account||account.homeAccountId!==selected.homeAccountId||result.account?.homeAccountId!==selected.homeAccountId)throw Error("Microsoft account changed. Reopen the email dialog.");
+   if(!result.accessToken||!result.scopes?.some(s=>s.toLowerCase().split("/").at(-1)==="mail.readwrite"))throw Error("Mail.ReadWrite consent is required.");
+   return result.accessToken;
+  }finally{mailBusy=false;}
+ },
+ async draft(subject,recipients,html,expectedAccount){
+  if(!expectedAccount||account?.username!==expectedAccount)throw Error("Microsoft account changed; reopen the email dialog.");
+  if(!subject||subject.length>255||!Array.isArray(recipients)||!recipients.length||recipients.length>20||typeof html!=="string"||!html||html.length>1000000)throw Error("Review subject, recipients and message size.");
+  const access=await this.authorize(false);
+  if(account?.username!==expectedAccount)throw Error("Microsoft account changed; reopen the email dialog.");
+  let response;
+  try{response=await fetch(BASE+"/me/messages",{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},body:JSON.stringify({subject,body:{contentType:"HTML",content:html},toRecipients:recipients.map(address=>({emailAddress:{address}}))})});}
+  catch(e){throw Error("Draft creation could not be confirmed. Check Outlook Drafts before retrying to avoid duplicates.");}
+  if(response.status!==201)throw Error("Outlook draft creation returned HTTP "+response.status+". Check mail consent, mailbox access and Outlook Drafts before retrying.");
+  let result;try{result=await response.json()}catch(e){throw Error("Draft response could not be read. Check Outlook Drafts before retrying.");}
+  if(!result.id||result.isDraft!==true)throw Error("Draft status could not be confirmed. Check Outlook Drafts before retrying.");
+  return {id:result.id,webLink:result.webLink||""};
+ }
+};
 window.MarketSharePoint={
  isConnected:()=>!!account,
  // Independent configuration list; existing AI/transaction synchronization is unchanged.
