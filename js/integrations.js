@@ -142,7 +142,7 @@ let singleRefreshing=false;
 function storeMarketQuote(symbol,q){
  if(!state.marketQuotes||typeof state.marketQuotes!=="object")state.marketQuotes={};
  const age=Date.now()-Date.parse(q.asof);
- if(!(Number(q.price)>0)||!Number.isFinite(age)||age< -300000||age>24*3600000)return false;
+ if(!(Number(q.price)>0)||!marketQuoteAgeOK(q.asof))return false;
  if(symbol.endsWith(".OL")?(q.currency!=="NOK"||!String(q.source).startsWith("EODHD")):q.currency&&q.currency!=="USD")return false;
  const previous=state.marketQuotes[symbol];
  if(previous?.asof&&Date.parse(previous.asof)>Date.parse(q.asof))return false;
@@ -154,7 +154,7 @@ async function schwabBatch(symbols){
  const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
  if(!r.ok)throw Error("Schwab HTTP "+r.status);
  const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Invalid Schwab response");
- return d.quotes.filter(q=>q.available&&["EQUITY","ETF"].includes(q.assetType)&&Number(q.lastPrice)>0&&Number.isFinite(Date.parse(q.tradeTime))&&Date.now()-Date.parse(q.tradeTime)<=86400000&&Date.now()-Date.parse(q.tradeTime)>=-300000).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
+ return d.quotes.filter(q=>q.available&&["EQUITY","ETF"].includes(q.assetType)&&Number(q.lastPrice)>0&&marketQuoteAgeOK(q.tradeTime)).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
 }
 const eodExplicit=s=>/^[A-Z0-9][A-Z0-9.-]{0,14}\.(OL|US)$/.test(s);
 function eodSymbol(s){return state.quoteProviderOverrides?.[s]|| (eodExplicit(s)?s:null)}
@@ -203,10 +203,13 @@ async function refreshTicker(symbol){
  const buttons=[...document.querySelectorAll("[data-refresh-ticker]")].filter(b=>b.dataset.refreshTicker===symbol);
  singleRefreshing=true;buttons.forEach(b=>b.disabled=true);
  try{
-  let q;if(eodSymbol(symbol))q=await eodQuote(symbol);else try{q=(await schwabBatch([symbol])).find(q=>q.symbol===symbol)}catch{}
-  if(!q)q=await fallbackQuote(symbol);
+  let q,primaryError;if(eodSymbol(symbol))q=await eodQuote(symbol);else {
+   try{q=(await schwabBatch([symbol])).find(q=>q.symbol===symbol);if(!q)primaryError="Schwab returned no eligible recent trade";}
+   catch(e){primaryError="Schwab: "+e.message;}
+   if(!q){try{q=await fallbackQuote(symbol)}catch(e){throw Error(primaryError+"; fallback: "+e.message);}}
+  }
   if(!storeMarketQuote(symbol,q)){toast(symbol+": quote stale or saved quote newer.");return}
-  await save();toast(symbol+" updated: "+currencyMoney(q.price,q.currency||"USD")+" · "+q.source);
+  await save();toast(symbol+" updated: "+currencyMoney(q.price,q.currency||"USD")+" · "+q.source+(Date.now()-Date.parse(q.asof)>86400000?" · last available trade "+new Date(q.asof).toLocaleString():""));
   document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{symbol}}));
  }catch(e){toast(symbol+": "+e.message)}finally{singleRefreshing=false;buttons.forEach(b=>b.disabled=false)}
 }
@@ -239,7 +242,7 @@ async function refreshPortfolioPrices(ss){
     if(stopRequested)break;
     let q=received.find(q=>q.symbol===symbol);
     if(!q){try{q=await fallbackQuote(symbol)}catch(e){q={symbol,ok:false,error:e.message}}}
-    const age=Date.now()-Date.parse(q.asof);if(q.ok&&(!Number.isFinite(age)||age>86400000||age< -300000))q={symbol,ok:false,error:"Trade timestamp stale or invalid"};
+    const age=Date.now()-Date.parse(q.asof);if(q.ok&&!marketQuoteAgeOK(q.asof))q={symbol,ok:false,error:"Trade timestamp stale or invalid"};
     quotes.push(q);
     textStatus(quotes.length,ss.length,quotes.filter(q=>q.ok).length,quotes.filter(q=>!q.ok).length,"Last processed: "+symbol);
    }
@@ -293,7 +296,7 @@ window.marketRefreshWatchlistQuotes=async input=>{
     }
     if(!v||!(Number(v.week52Low)>0&&Number(v.week52High)>=Number(v.week52Low))||!(Number(v.annualDividend)>0||Number(v.dividendYieldPct)>0))missing.push(symbol);
     let q=v?{price:v.lastPrice,previousClose:v.previousClose,asof:v.tradeTime,source:"Charles Schwab",quoteTime:v.quoteTime,realtime:v.realtime,totalVolume:v.totalVolume,open:v.open,high:v.high,low:v.low}:null;
-    const valid=q=>q&&Number(q.price)>0&&Number.isFinite(Date.parse(q.asof))&&Date.now()-Date.parse(q.asof)<=86400000&&Date.now()-Date.parse(q.asof)>=-300000;
+    const valid=q=>q&&Number(q.price)>0&&marketQuoteAgeOK(q.asof);
     if(!valid(q)){try{q=await fallbackQuote(symbol)}catch(_){q=null}}
     if(valid(q)){storeMarketQuote(symbol,q);good++}else failed++;
    }
@@ -309,7 +312,7 @@ window.marketIndexRefresh=async(id)=>{
  const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
  if(!r.ok)throw Error("Schwab HTTP "+r.status);const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Unexpected quote response");
  let updated=0;const results=[];for(const k of selected){const q=d.quotes.find(x=>x.symbol===indexMap[k]),age=Date.now()-Date.parse(q?.tradeTime||q?.quoteTime);
- if(!q?.available||q.assetType!=="INDEX"||!(q.lastPrice>0)||!Number.isFinite(age)||age< -300000||age>86400000){results.push(indexMap[k]+": unavailable or unverified index");continue}
+ if(!q?.available||q.assetType!=="INDEX"||!(q.lastPrice>0)||!marketQuoteAgeOK(q.tradeTime)){results.push(indexMap[k]+": unavailable or unverified index");continue}
  if(!state.indexQuotes)state.indexQuotes={};const asof=q.tradeTime||q.quoteTime;const old=state.indexQuotes[k];if(old?.asof&&Date.parse(old.asof)>Date.parse(asof)){results.push(indexMap[k]+": newer saved value retained");continue}
  state.indexQuotes[k]={price:q.lastPrice,change:q.netChange,changePct:q.netPercentChange,asof,source:"Schwab index · "+indexMap[k],fetchedAt:d.retrievedAt};updated++;results.push(indexMap[k]+": "+q.lastPrice)}
  if(updated)await save();if(statusEl)statusEl.textContent=results.join(" · ")+" · "+new Date().toLocaleTimeString();return updated?{updated}: {error:results.join(" · ")};
