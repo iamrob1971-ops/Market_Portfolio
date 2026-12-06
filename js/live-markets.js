@@ -28,7 +28,7 @@ $("fw-del-group").onclick=async()=>{let g=group();if(!g||!confirm("Delete watchl
 $("fw-list").onclick=async e=>{let b=e.target.closest("[data-rm]");if(!b)return;let g=group();g.symbols=g.symbols.filter(x=>x!==b.dataset.rm);await save();renderGroups();subscribeCurrent()};
 const live=new Map(),closeReferences=new Map();let sock=null,manualStop=true,retry=null,retries=0,ticks=0,loadingCloses=false;
 const streamStatus=s=>$("fw-status").textContent=s;
-function getPrice(s){const q=state.marketQuotes?.[s];if(q&&Number(q.price)>0&&Number.isFinite(Date.parse(q.asof))&&Date.now()-Date.parse(q.asof)<86400000)return q;if(isEod(s))return null;const t=live.get(s);if(t)return t;let h=holdings().find(h=>h.symbol.toUpperCase()===s&&(!h.currency||h.currency==="USD"));return h?{price:effectivePrice(h),asof:h.quoteAsOf||null,source:h.quoteSource||"Saved"}:null}
+function getPrice(s){const q=state.marketQuotes?.[s];if(q&&Number(q.price)>0&&marketQuoteAgeOK(q.asof))return q;if(isEod(s))return null;const t=live.get(s);if(t)return t;let h=holdings().find(h=>h.symbol.toUpperCase()===s&&(!h.currency||h.currency==="USD"));return h?{price:effectivePrice(h),asof:h.quoteAsOf||null,source:h.quoteSource||"Saved"}:null}
 const money2=n=>Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 function reference(s){return closeReferences.get(s)||null}
 const watchColumns=[["symbol","Symbol / Refresh"],["last","Last"],["prior","Prior close"],["change","Change"],["pct","Change %"],["volume","Volume"],["open","Day Open"],["high","Day High"],["low","Day Low"],["range","52-week range"],["yield","Dividend yield"],["source","Last source"],["time","Trade / price time"]];
