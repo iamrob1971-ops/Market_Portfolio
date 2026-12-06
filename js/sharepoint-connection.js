@@ -98,6 +98,7 @@ window.MarketSharePoint={
    }
    return await work({
     read:async name=>{if(!paths[name])throw Error("Unknown list");return pages(paths[name]+"/items?$expand=fields",access)},
+    readItem:async(name,id)=>{if(!paths[name]||!/^[0-9]+$/.test(String(id)))throw Error("Invalid list item identity");return get(paths[name]+"/items/"+encodeURIComponent(String(id))+"?$expand=fields",access)},
     insert:async(name,fields)=>{
      if(!paths[name])throw Error("Unknown list");
      for(const k of Object.keys(fields))if(!Object.hasOwn(schema[name],k))throw Error("Unexpected field "+k);
