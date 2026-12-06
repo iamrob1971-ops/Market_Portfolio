@@ -469,8 +469,8 @@ function renderDashboardFilters(){
  rowLabel("");columns.forEach(c=>host.append(c.b));
  rowLabel("Value","Market-adjusted portfolio value including cash");columns.forEach(c=>cell(c.amount,"broker-filter-value","Estimated portfolio value (USD), includes cash"));
  rowLabel("YTD Div","Actual calendar-year security dividends; excludes money market income and interest.");columns.forEach(c=>cell(c.actual?.value,"broker-filter-income","Actual YTD security dividends from SharePoint; * partial/unmatched coverage",c.actual?.partial));
- rowLabel("Projected Annual Income","Same full-year projection as Income, including money market distributions.");columns.forEach(c=>cell(c.projected?.value,"broker-filter-income","Projected annual income (USD), including money market distributions; * missing rate or FX.",c.projected?.partial));
- const caption=document.createElement("small");caption.textContent="Based on current portfolio";caption.style.cssText="grid-column:1/-1;font-size:10px;color:var(--dash-sub);line-height:13px";host.append(caption);
+ rowLabel("Projected Annual Income","Same full-year projection as Income, including money market distributions.");const annualLabel=host.lastElementChild;const caption=document.createElement("small");caption.textContent="Based on current portfolio";caption.style.cssText="display:block;font-size:9px;font-weight:400;line-height:10px;margin:0;color:var(--dash-sub)";annualLabel.style.lineHeight="11px";annualLabel.append(caption);columns.forEach(c=>cell(c.projected?.value,"broker-filter-income","Projected annual income (USD), including money market distributions; * missing rate or FX.",c.projected?.partial));
+
  const sel=$("dashboardAccountFilter"),prior=sel.value,eligible=aa.filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
  sel.replaceChildren(new Option("All accounts",""),...eligible.map(a=>new Option(label(a),a.id)));
  sel.value=eligible.some(a=>a.id===prior)?prior:"";window.marketResearchScopeChanged?.();
