@@ -64,7 +64,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboard .dashboard-holdings-tools input{width:220px;max-width:100%;padding:8px 10px;background:var(--dash-card);color:var(--dash-text);border:1px solid var(--dash-border)}
 #dashboard .dashboard-holdings-tools .btn{padding:8px 11px}
 #dashboard .dashboard-holdings-table .tablewrap{max-height:none;overflow:auto}
-#dashboard .dashboard-holdings-table table{min-width:730px;font-size:13px}
+#dashboard .dashboard-holdings-table table{min-width:730px;font-size:12px}#dashboard .dashboard-holdings-table th,#dashboard .dashboard-holdings-table td{padding-left:6px;padding-right:6px}#dashboard .dashboard-holdings-table .holding-account-label{width:145px;max-width:145px;line-height:1.25}#dashboard .dashboard-holdings-table .holding-ticker-layout{grid-template-columns:54px 20px 43px;gap:2px;width:121px}#dashboard .dashboard-holdings-table .holding-ticker-layout button{width:20px;height:23px;min-width:20px;flex-basis:20px}#dashboard .dashboard-holdings-table .holding-ticker-layout button svg{width:15px;height:15px}
 #dashboard .dashboard-holdings-table th,#dashboard .dashboard-holdings-table td{padding:10px 8px}
 #dashboard .dashboard-holdings-table th{position:sticky;top:0;background:var(--dash-card);z-index:1;color:var(--dash-sub)}
 #dashboard .dashboard-holdings-table tfoot td{font-weight:750;border-top:2px solid var(--dash-border);background:var(--dash-card)}
@@ -217,7 +217,7 @@ const holdingColumnDefs=[
  ["account","Account"],["ticker","Ticker"],["shares","Shares"],
  ["last","Last Price"],["broker","Broker Price"],["previous","Previous Close"],
  ["change","Day Change"],["positionDay","Position Day Change (USD)"],
- ["value","Market Value"],["basis","Basis"],["pnl","Unrealized P&L"],
+ ["value","Market Value"],["annualDiv","Annual Div"],["divYield","Div Yield"],["basis","Basis"],["pnl","Unrealized P&L"],
  ["source","Price Source"],["action","Action"]
 ,["volume","Volume"],["open","Day Open"],["high","Day High"],["low","Day Low"]];
 const defaultHoldingColumns=["account","ticker","shares","last","previous","change","positionDay","value","basis","pnl","action"];
@@ -233,8 +233,8 @@ function holdingColumnOptions(){
  panel.innerHTML=holdingColumnDefs.map(([key,name])=>'<label><input type="checkbox" data-holding-column="'+esc(key)+'" '+(selected.has(key)?"checked":"")+' '+(["ticker","last"].includes(key)?"disabled":"")+'>'+esc(name)+'</label>').join("");
 }
 
-const holdingsSortColumns={Ticker:"ticker",Shares:"shares",Volume:"volume","Day Change":"dayPct","Market Value":"marketValue","Unrealized P&L":"pnl"};
-function sortedHoldings(rows){
+const holdingsSortColumns={Ticker:"ticker",Shares:"shares",Volume:"volume","Day Change":"dayPct","Market Value":"marketValue","Unrealized P&L":"pnl","Annual Div":"annualDiv","Div Yield":"divYield"};
+function sortedHoldings(rows,income=new Map()){
  if(!holdingsSort.key)return rows;
  const get=(h)=>{switch(holdingsSort.key){
   case "ticker":return String(h.symbol||"").toUpperCase();
@@ -243,6 +243,8 @@ function sortedHoldings(rows){
   case "dayPct":{const p=Number(holdingPrior(h));return p>0?(effectivePrice(h)-p)/p*100:null}
   case "marketValue":return reportingHoldingValue(h);
   case "pnl":return estimatedProfit(h);
+  case "annualDiv":return income.get(h.id)?.amount??null;
+  case "divYield":{const v=reportingHoldingValue(h),a=income.get(h.id)?.amount;return v>0&&a!=null?a/v*100:null;}
   default:return null;
  }};
  return rows.map((h,i)=>({h,i})).sort((a,b)=>{
@@ -493,7 +495,7 @@ function renderDashboardFilters(){
   const scope=key?aa.filter(a=>dashboardBrokerKey(a)===key):aa,amount=marketEstimate(scope).estimated;
   const projected=window.marketIncomeProjection?.dashboardTotals(scope),actual=window.marketDashboardIncome?.totals(scope);
   b.onclick=()=>{dashboardBroker=key;$("dashboardAccountFilter").value="";dashboardHoldingsExpanded=false;renderDashboardHoldings()};
-  return {b,amount,projected,actual,cash:dashboardAvailableCash(scope)};
+  return {b,amount,projected,actual,cash:dashboardAvailableCash(scope),scope};
  });
  const fmtIncome=n=>state.dashboardPrivacyHidden?"****":n==null||!Number.isFinite(n)?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);
  const rowLabel=(v,tip)=>{const s=document.createElement("span");s.className="broker-row-label";s.textContent=v;if(tip)s.title=tip;host.append(s);};
@@ -503,7 +505,7 @@ function renderDashboardFilters(){
  rowLabel("YTD Div","Actual calendar-year security dividends; excludes money market income and interest.");columns.forEach(c=>cell(c.actual?.value,"broker-filter-income","Actual YTD security dividends from SharePoint; * partial/unmatched coverage",c.actual?.partial));
  rowLabel("Projected Annual Income","Same full-year projection as Income, including money market distributions.");const annualLabel=host.lastElementChild;const caption=document.createElement("small");caption.textContent="Based on current portfolio";caption.style.cssText="display:block;font-size:9px;font-weight:400;line-height:10px;margin:0;color:var(--dash-sub)";annualLabel.style.lineHeight="11px";annualLabel.append(caption);columns.forEach(c=>cell(c.projected?.value,"broker-filter-income","Projected annual income (USD), including money market distributions; * missing rate or FX.",c.projected?.partial));
 
- rowLabel("Cash available","Estimated idle cash and money-market funds, adjusted for overlapping balances and Fidelity reconciliation; excludes margin buying power and is not confirmed settled cash.");columns.forEach(c=>cell(c.cash.value,"broker-filter-income","Estimated idle cash (USD); * incomplete or overlapping broker data. Not buying power or guaranteed deployable cash.",c.cash.partial));
+ rowLabel("Cash available","Estimated idle cash and money-market funds, adjusted for overlapping balances and Fidelity reconciliation; excludes margin buying power and is not confirmed settled cash.");columns.forEach(c=>{const lines=state.dashboardPrivacyHidden?["Balances hidden"]:c.scope.map(a=>{const d=dashboardAvailableCash([a]);return label(a)+": "+fmtIncome(d.value)+(d.partial?"*":"")});cell(c.cash.value,"broker-filter-income","Estimated idle cash (USD) · not buying power.\n"+lines.join("\n")+(c.cash.partial?"\n* Incomplete or overlapping data.":""),c.cash.partial);const el=host.lastElementChild;el.tabIndex=0;el.style.cursor="help";});
  const sel=$("dashboardAccountFilter"),prior=sel.value,eligible=aa.filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
  sel.replaceChildren(new Option("All accounts",""),...eligible.map(a=>new Option(label(a),a.id)));
  sel.value=eligible.some(a=>a.id===prior)?prior:"";const account=eligible.find(a=>a.id===sel.value),summary=$("dashboardAccountSummary");summary.replaceChildren();summary.hidden=!account;
@@ -565,17 +567,18 @@ function renderDashboardHoldings(){
  if(more){more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length}
 }
 
-const holdingNumericColumns=new Set(["shares","last","broker","previous","change","positionDay","value","basis","pnl","volume","open","high","low"]);
+const holdingNumericColumns=new Set(["shares","last","broker","previous","change","positionDay","value","basis","pnl","volume","open","high","low","annualDiv","divYield"]);
 function renderHoldingTable(rows){
  const visibleHoldingColumns=new Set(holdingColumns());
  const visibleHoldingsHeaders=holdingColumnDefs.filter(([key])=>visibleHoldingColumns.has(key)).map(([,title])=>title);
- return holdingsTable(visibleHoldingsHeaders,sortedHoldings(rows).map(h=>{
+ const income=(visibleHoldingColumns.has("annualDiv")||visibleHoldingColumns.has("divYield"))?window.marketIncomeProjection?.holdingTotals(rows)||new Map():new Map();
+ return holdingsTable(visibleHoldingsHeaders,sortedHoldings(rows,income).map(h=>{
   const q=usableMarketQuote(h),price=effectivePrice(h),prior=Number(holdingPrior(h)),v=estimatedValue(h),p=estimatedProfit(h);
   const eligible=h.kind!=="money"&&!!holdingQuoteKey(h)&&/^[A-Z][A-Z0-9.-]{0,14}$/.test(holdingQuoteKey(h));
   const action=eligible?'<button type="button" class="ticker-refresh" data-refresh-ticker="'+esc(holdingQuoteKey(h))+'" title="Refresh only '+esc(h.symbol)+' from configured market-data provider" aria-label="Refresh quote for '+esc(h.symbol)+'">↻</button> ':'';
   const quoteTime=q?'<small class="quote-time" title="Quote observed '+esc(new Date(q.asof).toLocaleString())+'">'+esc(new Intl.DateTimeFormat("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(q.asof)))+'</small>':'<small class="quote-time" title="'+esc(h.quoteSource||"Recorded price")+'">Broker snapshot</small>';
   const brokerPrice=["snaptrade","schwab"].includes(h.source)?'Broker price '+money(h.price):'Recorded price '+money(h.price);
-  const adjustment=holdingCashAdjustment(h);
+  const adjustment=holdingCashAdjustment(h),div=income.get(h.id),divValue=div?.amount,divBase=adjustment?.adjusted??v,divTip=esc("Projected full-year income, USD · "+(div?.source||"No verified annual rate or FX")+"; yield = annual income / current adjusted market value.");
   const adjustedNote=adjustment&&adjustment.deduction>=.01?'<small class="quote-time" title="'+esc("Broker-reported value "+money(adjustment.reported)+"; estimated reconciliation deduction "+money(adjustment.deduction)+". May include unsettled purchases, liabilities or timing differences. Original shares, basis and P&L unchanged.")+'">Cash adjusted ⓘ</small>':"";
   const cell={
     account:'<span class="holding-account-label">'+esc(label(state.accounts.find(a=>a.id===h.accountId)))+'</span>',
@@ -587,6 +590,8 @@ function renderHoldingTable(rows){
     change:prior>0&&price!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+currencyMoney(price-prior,h.currency||"USD")+'<small class="quote-time" style="color:inherit">('+pct((price-prior)/prior*100)+')</small></span>':"—",
     positionDay:prior>0&&price!=null&&fxFor(h)!=null?'<span class="'+(price>=prior?"positive":"negative")+'">'+holdingAmount(h,toUSD(h,(price-prior)*h.quantity),(price-prior)*h.quantity)+'</span>':"—",
     value:holdingAmount(h,adjustment?.adjusted??v,estimatedNativeValue(h))+adjustedNote,
+    annualDiv:divValue==null?"—":'<span title="'+divTip+'">'+money(divValue)+'</span>',
+    divYield:divValue==null||!(divBase>0)?"—":'<span title="'+divTip+'">'+pct(divValue/divBase*100)+'</span>',
     basis:holdingAmount(h,basisUSD(h),h.basis),
     pnl:p==null?"—":'<span class="'+(p>=0?"positive":"negative")+'">'+holdingAmount(h,p,estimatedNativeValue(h)==null||h.basis==null?null:estimatedNativeValue(h)-h.basis)+'</span>',
     volume:q?.totalVolume==null?"—":num(q.totalVolume),open:currencyMoney(q?.open,h.currency||"USD"),high:currencyMoney(q?.high,h.currency||"USD"),low:currencyMoney(q?.low,h.currency||"USD"),
@@ -870,4 +875,4 @@ $("dashboardRefreshIndexes").onclick=()=>runDashboardRefresh([()=>window.marketI
 $("dashboardRefreshAll").onclick=()=>runDashboardRefresh([window.marketRefreshFidelity,window.marketRefreshSchwab,window.marketRefreshUSBank,window.marketRefreshIBKR,window.marketPortfolioRefreshPrices,()=>window.marketIndexRefresh?.(),()=>window.marketSpotRefresh?.()]);
 $("dashboardRefreshAccounts").onclick=()=>window.open("https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net/api/brokerage/manage","_blank","noopener,noreferrer");
 load().catch(e=>{console.error(e);alert("Local database unavailable: "+e.message)});
-</script><script src="js/connection-status.js?v=20261205-session-2"></script><script src="js/transaction-preview.js?v=20261204-history-1"></script><script src="js/dividend-history.js?v=20261205-scope-2"></script><script src="js/ai-research.js?v=20261206-ticker-notes-1"></script><script src="js/integrations.js?v=20261205-weekend-1"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/additional-broker-sync.js?v=20261202-ibkr-1"></script><script src="js/live-markets.js?v=20261205-weekend-1"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261205-session-2"></script><script src="js/sharepoint-sync.js?v=20261206-ticker-notes-1"></script><script src="js/transaction-ledger.js?v=20261204-history-1"></script><script src="js/income-projection.js?v=20261205-align-1"></script><script src="js/configuration-sync.js?v=20261205-config-1"></script><script src="js/dividend-reference.js?v=20261205-scope-2"></script><script src="js/action-feedback.js?v=20261205-feedback-2"></script><script src="js/dashboard-income.js?v=20261205-match-2"></script></body></html>
+</script><script src="js/connection-status.js?v=20261205-session-2"></script><script src="js/transaction-preview.js?v=20261204-history-1"></script><script src="js/dividend-history.js?v=20261205-scope-2"></script><script src="js/ai-research.js?v=20261206-unified-1"></script><script src="js/integrations.js?v=20261205-weekend-1"></script><script src="js/fidelity-sync.js?v=20261130-dashboard-3"></script><script src="js/schwab-sync.js?v=20261130-dashboard-4"></script><script src="js/additional-broker-sync.js?v=20261202-ibkr-1"></script><script src="js/live-markets.js?v=20261205-weekend-1"></script><script src="js/security-research.js?v=20261130-yield-3"></script><script src="js/key-preferences.js?v=20261120-keys-index-fix-1"></script><script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script><script src="js/sharepoint-connection.js?v=20261205-session-2"></script><script src="js/sharepoint-sync.js?v=20261206-ticker-notes-1"></script><script src="js/transaction-ledger.js?v=20261204-history-1"></script><script src="js/income-projection.js?v=20261206-holding-div-1"></script><script src="js/configuration-sync.js?v=20261205-config-1"></script><script src="js/dividend-reference.js?v=20261205-scope-2"></script><script src="js/action-feedback.js?v=20261205-feedback-2"></script><script src="js/dashboard-income.js?v=20261205-match-2"></script></body></html>
