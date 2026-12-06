@@ -2,7 +2,7 @@
 (()=>{
 "use strict";
 const host=document.getElementById("sharepoint-connection");if(!host||!window.MarketSharePoint)return;
-const box=document.createElement("div");box.className="card";box.innerHTML='<h2>Ticker note synchronization</h2><p class="muted" id="spTickerNoteStatus">Waiting for local data.</p><button type="button" id="spTickerNoteRetry" class="btn secondary">Sync ticker notes now</button><hr><h2>Manual record synchronization</h2><p>Only selected data is transferred. Review the destination list permissions first. Existing records are never overwritten; differences are reported for review. Local deletions do not delete cloud records.</p><label><input style="width:auto" type="checkbox" id="spResearch"> Research threads and messages (including manually entered text)</label><label><input style="width:auto" type="checkbox" id="spCheckpoints"> My Portfolio checkpoint summaries (financial values; no account detail)</label><label><input style="width:auto" type="checkbox" id="spPrompts" checked> Reusable prompts</label><div class="actions"><button class="btn" id="spUpload">Review and upload missing records</button><button class="btn secondary" id="spDownload">Review and retrieve missing records</button></div><pre id="spSyncStatus" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status">No synchronization performed.</pre><hr><h3>Reusable prompt library</h3><select id="spPromptSelect"><option value="">New prompt</option></select><label>Title<input id="spPromptTitle" maxlength="200"></label><label>Topic<select id="spPromptTopic"><option>security</option><option>portfolio</option><option>market</option></select></label><label>Prompt text<textarea id="spPromptText" maxlength="12000"></textarea></label><button class="btn secondary" id="spPromptSave">Save new prompt locally</button><p class="muted">Editing creates a new version with a new ID. Use the sidebar prompt selector to apply a saved prompt. Existing remote versions remain unchanged.</p>';host.append(box);
+const box=document.createElement("div");box.className="card";box.innerHTML='<h2>Ticker note synchronization</h2><p class="muted" id="spTickerNoteStatus" role="status" aria-live="polite">Waiting for local data.</p><button type="button" id="spTickerNoteRetry" class="btn secondary">Sync ticker notes now</button><hr><h2>Manual record synchronization</h2><p>Only selected data is transferred. Review the destination list permissions first. Existing records are never overwritten; differences are reported for review. Local deletions do not delete cloud records.</p><label><input style="width:auto" type="checkbox" id="spResearch"> Research threads and messages (including manually entered text)</label><label><input style="width:auto" type="checkbox" id="spCheckpoints"> My Portfolio checkpoint summaries (financial values; no account detail)</label><label><input style="width:auto" type="checkbox" id="spPrompts" checked> Reusable prompts</label><div class="actions"><button class="btn" id="spUpload">Review and upload missing records</button><button class="btn secondary" id="spDownload">Review and retrieve missing records</button></div><pre id="spSyncStatus" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status">No synchronization performed.</pre><hr><h3>Reusable prompt library</h3><select id="spPromptSelect"><option value="">New prompt</option></select><label>Title<input id="spPromptTitle" maxlength="200"></label><label>Topic<select id="spPromptTopic"><option>security</option><option>portfolio</option><option>market</option></select></label><label>Prompt text<textarea id="spPromptText" maxlength="12000"></textarea></label><button class="btn secondary" id="spPromptSave">Save new prompt locally</button><p class="muted">Editing creates a new version with a new ID. Use the sidebar prompt selector to apply a saved prompt. Existing remote versions remain unchanged.</p>';host.append(box);
 const $=id=>document.getElementById(id),report=s=>$("spSyncStatus").textContent=s,stamp=()=>new Date().toISOString(),id=()=>crypto.randomUUID();
 const T="Market_AI_Threads",M="Market_AI_Messages",C="Market_Checkpoints",P="Market_AI_Prompts";
 const keys={[T]:"ThreadId",[M]:"MessageId",[C]:"CheckpointId",[P]:"PromptId"};
@@ -56,20 +56,41 @@ async function sync(direction){
  function sessionQueue(){return Array.isArray(state.researchSessionSyncQueue)?state.researchSessionSyncQueue:[];}
  function promptQueue(){return Array.isArray(state.researchPromptSyncQueue)?state.researchPromptSyncQueue:[];}
  let noteRunning=false,noteRequested=false,noteTimer=null,noteAttempts=0,noteStatus="Not synchronized yet.",noteReady=false;
- function noteNotify(message){noteStatus=message;window.dispatchEvent(new Event("market-ticker-note-sync"));const el=$("spTickerNoteStatus");if(el)el.textContent=message;}
+ function noteNotify(message){noteStatus=message;const el=$("spTickerNoteStatus");if(el)el.textContent=message;window.dispatchEvent(new Event("market-ticker-note-sync"));}
  function noteQueue(){return Array.isArray(state.tickerNoteSyncQueue)?state.tickerNoteSyncQueue:[];}
  function noteKnown(){return Array.isArray(state.tickerNoteCloudIds)?state.tickerNoteCloudIds:[];}
  function scheduleNotes(delay=500){clearTimeout(noteTimer);noteTimer=setTimeout(()=>void syncTickerNotes(),delay);}
- function retryNotes(){noteAttempts=0;if(noteRunning){noteRequested=true;return;}scheduleNotes(0);}
+ function pendingSummary(){return noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.";}
+ function retryNotes(){
+  noteAttempts=0;
+  if(!noteReady&&window.marketPortfolioLocalReady&&db)noteReady=true;
+  if(!noteReady||!db){noteNotify("Waiting for local database initialization. Sync will start automatically after loading.");return;}
+  if(noteRunning){noteRequested=true;noteNotify("Synchronization running; another pass requested. "+pendingSummary());return;}
+  noteNotify("Local database ready. "+(MarketSharePoint.isConnected()?"Microsoft connected; synchronization requested. ":"Waiting for Microsoft connection. ")+pendingSummary());
+  scheduleNotes(0);
+ }
+ // A successful POST alone is not a verified cloud save. Read the created item back.
+ async function insertVerified(api,name,fields){
+  const created=await api.insert(name,fields);
+  if(!created?.id)throw Error(name+": insert acknowledged without an item ID; retry to reconcile.");
+  const item=await api.readItem(name,created.id),f=item?.fields;
+  const required=name===T?["ThreadId","TopicType","TopicKey","Title","IsArchived","IsPinned","IsDeleted",...(fields.IsPinned?["MessageCount"]:[])]:name===M?["MessageId","ThreadId","MessageRole","MessageText","Model","IncludedPosition","IsDeleted"]:["PromptId","Title","TopicType","PromptText","IsActive"];
+  if(!f||required.some(k=>comparable(f[k])!==comparable(fields[k])))throw Error(name+": cloud readback differs from the saved record; pending changes retained.");
+  return f;
+ }
  function rowRevision(f){return {messageId:f.MessageId,role:"note",content:str(f.MessageText,60000),createdAt:date(f.CreatedAt)||stamp(),source:f.SourceReference||"",sourceDate:f.SourceDate?str(f.SourceDate,10):null,contextScope:f.ContextScope||"local_only",includedPosition:false,status:"manual",model:f.Model||"",tier:f.Tier||"local"};}
  async function syncTickerNotes(){
-  if(!noteReady||!db||noteRunning)return;
+  if(!noteReady&&window.marketPortfolioLocalReady&&db)noteReady=true;
+  if(!noteReady||!db){noteNotify("Waiting for local database initialization.");return;}
+  if(noteRunning){noteRequested=true;return;}
   if(!MarketSharePoint.isConnected()){noteNotify(noteQueue().length||promptQueue().length||sessionQueue().length?"Research saved locally · pending Microsoft connection.":"Connect to Microsoft to retrieve saved research.");return;}
-  noteRunning=true;noteNotify("Synchronizing ticker notes…");
+  noteRunning=true;noteNotify("Local database ready · Microsoft connected. Verifying SharePoint lists… "+pendingSummary());
   let synced=0,downloaded=0,conflicts=0,needsRetry=false;
   try{
    await MarketSharePoint.run(async api=>{
+    noteNotify("SharePoint list schemas verified. Reading saved research… "+pendingSummary());
     const original=state,remoteT=remoteMap(await api.read(T),T),remoteM=remoteMap(await api.read(M),M),remoteP=remoteMap(await api.read(P),P);
+    noteNotify("Reconciling and verifying queued research… "+pendingSummary());
     if(state!==original)throw Error("Local data changed during synchronization; retry.");
     const pending=noteQueue().slice(),known=new Set(noteKnown()),approved=new Set(pending.map(p=>p.messageId)),completed=new Set(),blocked=new Set();
     const localThreads=(state.aiThreads||[]).filter(rowNote);
@@ -80,10 +101,10 @@ async function sync(direction){
     }
     for(const p of pending){if(blocked.has(p.messageId)||completed.has(p.messageId))continue;const t=localThreads.find(t=>t.threadId===p.threadId),m=t?.messages?.find(m=>m.messageId===p.messageId);if(!m||!t)continue;
      let rt=remoteT.get(t.threadId);if(rt&&(!rowField(rt)||rt.TopicKey!==t.topicKey))throw Error("Remote ticker thread identity differs; no overwrite performed.");
-     if(!rt){const fields=threadFields(t);await api.insert(T,fields);remoteT.set(t.threadId,fields);}
+     if(!rt){const fields=threadFields(t);rt=await insertVerified(api,T,fields);remoteT.set(t.threadId,rt);}
      const fields=messageFields(t,m,t.messages.indexOf(m)),rm=remoteM.get(m.messageId);
-     if(rm){if(rm.IsDeleted||rm.ThreadId!==t.threadId||rm.MessageRole!=="note"||rm.IncludedPosition||str(rm.MessageText,60000)!==fields.MessageText){conflicts++;blocked.add(m.messageId);continue;}}
-     else{await api.insert(M,fields);remoteM.set(m.messageId,fields);synced++;}
+     if(rm){if(rm.IsDeleted||rm.ThreadId!==t.threadId||rm.MessageRole!=="note"||rm.IncludedPosition||str(rm.MessageText,60000)!==fields.MessageText||comparable(rm.Model)!==comparable(fields.Model)){conflicts++;blocked.add(m.messageId);continue;}}
+     else{remoteM.set(m.messageId,await insertVerified(api,M,fields));synced++;}
      known.add(m.messageId);completed.add(m.messageId);
     }
     if(state!==original)throw Error("Local data changed; recheck synchronized records.");
@@ -94,19 +115,19 @@ async function sync(direction){
      if(!revisions.length)continue;let t=byId.get(f.ThreadId);
      if(t&&(!rowNote(t)||t.topicKey!==f.TopicKey)){conflicts++;continue;}
      if(!t){t={threadId:f.ThreadId,topicType:"security",topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),archived:true,revision:f.Revision||1,tierPreference:"local",messages:[]};threads.push(t);byId.set(t.threadId,t);}
-     for(const m of revisions){const existing=(t.messages||[]).find(x=>x.messageId===m.MessageId);if(existing&&existing.content!==str(m.MessageText,60000)){conflicts++;continue;}if(!existing){t.messages.push(rowRevision(m));downloaded++;}known.add(m.MessageId);}
+     for(const m of revisions){const existing=(t.messages||[]).find(x=>x.messageId===m.MessageId);if(existing&&(existing.content!==str(m.MessageText,60000)||comparable(existing.model)!==comparable(m.Model))){conflicts++;known.delete(m.MessageId);continue;}if(!existing){t.messages.push(rowRevision(m));downloaded++;}known.add(m.MessageId);}
     }
-    const doneSessions=new Set(),knownSessions=new Set(state.researchSessionCloudIds||[]);for(const id of sessionQueue().slice()){const t=(state.aiThreads||[]).find(x=>x.threadId===id&&x.pinned&&!rowNote(x));if(!t){doneSessions.add(id);continue;}if(t.messages.some(m=>m.includedPosition)){conflicts++;continue;}const tf=threadFields(t),rt=remoteT.get(id);if(rt&&(!rt.IsPinned||rt.IsDeleted||rt.TopicKey!==t.topicKey)){conflicts++;continue;}if(!rt){await api.insert(T,tf);remoteT.set(id,tf);}let ok=true;for(const [i,m] of t.messages.entries()){const mf=messageFields(t,m,i),rm=remoteM.get(m.messageId);if(rm){if(rm.IsDeleted||rm.ThreadId!==id||rm.MessageText!==mf.MessageText){ok=false;conflicts++;}}else{await api.insert(M,mf);remoteM.set(m.messageId,mf);}}if(ok){doneSessions.add(id);knownSessions.add(id);}}for(const f of remoteT.values()){if(!f.IsPinned||f.IsDeleted||rowField(f)||!["security","portfolio","market"].includes(f.TopicType))continue;const ms=[...remoteM.values()].filter(m=>m.ThreadId===f.ThreadId&&!m.IsDeleted&&!m.IncludedPosition&&["user","assistant","note"].includes(m.MessageRole)).sort((a,b)=>Number(a.SequenceNo)-Number(b.SequenceNo));if(!ms.length||ms.length<Number(f.MessageCount||0))continue;let t=byId.get(f.ThreadId);if(!t){t={threadId:f.ThreadId,topicType:f.TopicType,topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),forkedFrom:f.ForkedFrom||undefined,pinned:true,archived:!!f.IsArchived,revision:f.Revision||1,tierPreference:f.Tier||"local",messages:[]};threads.push(t);byId.set(t.threadId,t);}for(const m of ms){if(!t.messages.some(x=>x.messageId===m.MessageId))t.messages.push({...rowRevision(m),role:m.MessageRole,status:m.MessageStatus});}knownSessions.add(f.ThreadId);}state.researchSessionCloudIds=[...knownSessions];state.researchSessionSyncQueue=sessionQueue().filter(id=>!doneSessions.has(id));
-    const donePrompts=new Set();for(const id of promptQueue().slice()){const q=(state.aiPrompts||[]).find(x=>x.promptId===id);if(!q){donePrompts.add(id);continue;}const fields=promptFields(q),remote=remoteP.get(id);if(remote&&!same(fields,remote,P)){conflicts++;continue;}if(!remote){await api.insert(P,fields);remoteP.set(id,fields);}donePrompts.add(id);}if(state!==original)throw Error("Local data changed; retry.");state.aiPrompts??=[];for(const f of remoteP.values()){if(!["security","portfolio","market"].includes(f.TopicType)||state.aiPrompts.some(x=>x.promptId===f.PromptId))continue;state.aiPrompts.push({promptId:f.PromptId,title:f.Title,text:str(f.PromptText,12000),inactive:f.IsActive===false,topicType:f.TopicType,createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp()});}state.researchPromptSyncQueue=promptQueue().filter(id=>!donePrompts.has(id));
+    const doneSessions=new Set(),knownSessions=new Set(state.researchSessionCloudIds||[]);for(const id of sessionQueue().slice()){const t=(state.aiThreads||[]).find(x=>x.threadId===id&&x.pinned&&!rowNote(x));if(!t){doneSessions.add(id);continue;}if(t.messages.some(m=>m.includedPosition)){conflicts++;continue;}const tf=threadFields(t),rt=remoteT.get(id);if(rt&&(!rt.IsPinned||rt.IsDeleted||rt.TopicKey!==t.topicKey)){conflicts++;continue;}if(!rt){remoteT.set(id,await insertVerified(api,T,tf));}let ok=true;for(const [i,m] of t.messages.entries()){const mf=messageFields(t,m,i),rm=remoteM.get(m.messageId);if(rm){if(rm.IsDeleted||rm.ThreadId!==id||rm.MessageText!==mf.MessageText){ok=false;conflicts++;}}else{remoteM.set(m.messageId,await insertVerified(api,M,mf));}}if(ok){doneSessions.add(id);knownSessions.add(id);}}for(const f of remoteT.values()){if(!f.IsPinned||f.IsDeleted||rowField(f)||!["security","portfolio","market"].includes(f.TopicType))continue;const ms=[...remoteM.values()].filter(m=>m.ThreadId===f.ThreadId&&!m.IsDeleted&&!m.IncludedPosition&&["user","assistant","note"].includes(m.MessageRole)).sort((a,b)=>Number(a.SequenceNo)-Number(b.SequenceNo));if(!ms.length||ms.length<Number(f.MessageCount||0))continue;let t=byId.get(f.ThreadId);if(!t){t={threadId:f.ThreadId,topicType:f.TopicType,topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),forkedFrom:f.ForkedFrom||undefined,pinned:true,archived:!!f.IsArchived,revision:f.Revision||1,tierPreference:f.Tier||"local",messages:[]};threads.push(t);byId.set(t.threadId,t);}for(const m of ms){if(!t.messages.some(x=>x.messageId===m.MessageId))t.messages.push({...rowRevision(m),role:m.MessageRole,status:m.MessageStatus});}knownSessions.add(f.ThreadId);}state.researchSessionCloudIds=[...knownSessions];state.researchSessionSyncQueue=sessionQueue().filter(id=>!doneSessions.has(id));
+    const donePrompts=new Set();for(const id of promptQueue().slice()){const q=(state.aiPrompts||[]).find(x=>x.promptId===id);if(!q){donePrompts.add(id);continue;}const fields=promptFields(q),remote=remoteP.get(id);if(remote&&!same(fields,remote,P)){conflicts++;continue;}if(!remote){remoteP.set(id,await insertVerified(api,P,fields));}donePrompts.add(id);}if(state!==original)throw Error("Local data changed; retry.");state.aiPrompts??=[];for(const f of remoteP.values()){if(!["security","portfolio","market"].includes(f.TopicType)||state.aiPrompts.some(x=>x.promptId===f.PromptId))continue;state.aiPrompts.push({promptId:f.PromptId,title:f.Title,text:str(f.PromptText,12000),inactive:f.IsActive===false,topicType:f.TopicType,createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp()});}state.researchPromptSyncQueue=promptQueue().filter(id=>!donePrompts.has(id));
     state.aiThreads=threads;state.tickerNoteCloudIds=[...known];state.tickerNoteSyncQueue=noteQueue().filter(p=>!completed.has(p.messageId));
     await save();window.dispatchEvent(new Event("market-portfolio-sync-complete"));
    });
    noteAttempts=0;noteNotify((conflicts?"Review concurrent or differing revisions in History; "+conflicts+" conflict(s), no existing records overwritten. ":"Ticker notes synchronized. ")+synced+" uploaded · "+downloaded+" retrieved · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");
-  }catch(e){needsRetry=/Another SharePoint operation|Restoring Microsoft session/i.test(e.message);noteNotify("Ticker notes retained locally. "+e.message+" · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");}
-  finally{noteRunning=false;if(noteRequested){noteRequested=false;scheduleNotes(500);}else if(needsRetry&&noteAttempts++<6)scheduleNotes(1500+noteAttempts*1000);}
+  }catch(e){needsRetry=/Another SharePoint operation|Restoring Microsoft session|HTTP (429|502|503|504)\b|Failed to fetch|NetworkError/i.test(e.message);noteNotify("Ticker notes retained locally. "+e.message+" · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");}
+  finally{noteRunning=false;if(noteRequested){noteRequested=false;scheduleNotes(500);}else if(needsRetry&&noteAttempts++<6){const delay=1500+noteAttempts*1000;noteNotify(noteStatus+" Automatic retry "+noteAttempts+" of 6 scheduled.");scheduleNotes(delay);}}
  }
  window.marketTickerNoteSync={
-  localReady(){noteReady=true;retryNotes();},
+  localReady(){if(noteReady)return;noteReady=true;retryNotes();},
   queue(t,m,base){if(!rowNote(t)||m.includedPosition)return;const q=noteQueue();if(!q.some(p=>p.messageId===m.messageId))state.tickerNoteSyncQueue=[...q,{threadId:t.threadId,messageId:m.messageId,baseId:base?.messageId||null,baseDate:base?.createdAt||null}];},
   unqueue(messageId){state.tickerNoteSyncQueue=noteQueue().filter(p=>p.messageId!==messageId);},
   queuePrompt(p){if(!promptQueue().includes(p.promptId))state.researchPromptSyncQueue=[...promptQueue(),p.promptId];},
@@ -120,9 +141,11 @@ async function sync(direction){
   revisionStatus:m=>!m?"No saved note":noteQueue().some(p=>p.messageId===m.messageId)?"Pending SharePoint sync":noteKnown().includes(m.messageId)?"Saved to SharePoint":"Saved locally",
   async approveHistory(key){const ts=(state.aiThreads||[]).filter(t=>rowNote(t)&&t.topicKey===key);if(!ts.length)return;const old=noteQueue().slice();for(const t of ts)for(const m of t.messages||[]){if(m.role==="note"&&!m.includedPosition&&!noteKnown().includes(m.messageId))this.queue(t,m,null);}try{await save();retryNotes();}catch(e){state.tickerNoteSyncQueue=old;throw e;}}
  };
- window.addEventListener("market-sp-connected",()=>{if(noteReady){noteAttempts=0;scheduleNotes(4500);}});
+ window.addEventListener("market-sp-connected",()=>{if(!noteReady&&window.marketPortfolioLocalReady&&db)noteReady=true;if(noteReady){noteAttempts=0;noteNotify("Local database ready · Microsoft connected. Automatic synchronization scheduled. "+pendingSummary());if(noteRunning)noteRequested=true;else scheduleNotes(4500);}});
+ window.addEventListener("online",()=>{if(noteReady&&db&&(noteQueue().length||promptQueue().length||sessionQueue().length))retryNotes();});
  window.addEventListener("market-sp-disconnected",()=>noteNotify("Microsoft disconnected; ticker notes remain local."));
  $("spTickerNoteRetry").onclick=retryNotes;
+ if(window.marketPortfolioLocalReady&&db)window.marketTickerNoteSync.localReady();
 
 function refreshPrompts(){const select=$("spPromptSelect"),v=select.value;select.replaceChildren(new Option("New prompt",""));for(const p of state.aiPrompts||[])select.add(new Option(p.title,p.promptId));select.value=v}
 $("spPromptSelect").onchange=()=>{const p=(state.aiPrompts||[]).find(p=>p.promptId===$("spPromptSelect").value);$("spPromptTitle").value=p?.title||"";$("spPromptText").value=p?.text||"";$("spPromptTopic").value=p?.topicType||"security"};
