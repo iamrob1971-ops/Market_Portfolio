@@ -99,7 +99,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 .holding-ticker-refresh,.holding-ticker-ai{display:flex;align-items:center;justify-content:center}
 .holding-ticker-layout .market-ai-row{margin-left:0;white-space:nowrap}
 
-#dashboard .dashboard-holdings-filters{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:8px 0 12px}
+#dashboard .dashboard-holdings-filters{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin:8px 0 10px}
 #dashboardBrokerPills{display:grid;grid-template-columns:max-content repeat(var(--broker-count,5),minmax(74px,max-content));gap:1px 8px;align-items:center;max-width:100%;overflow-x:auto;padding-bottom:1px} #dashboardBrokerPills .broker-row-label{font-size:10px;color:var(--dash-sub);text-align:left;white-space:nowrap;font-weight:600;padding-right:2px} #dashboardBrokerPills .broker-filter-value,#dashboardBrokerPills .broker-filter-income{text-align:center} #dashboardBrokerPills .broker-filter-pill{white-space:nowrap;width:100%}
 #dashboard .broker-filter-item{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:82px}
 #dashboard .broker-filter-item .broker-filter-pill{width:100%;white-space:nowrap}
@@ -108,7 +108,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboard .broker-filter-pill{border:1px solid var(--dash-border);background:var(--dash-card);color:var(--dash-text);border-radius:24px;padding:6px 13px;font-size:13px}
 #dashboard .broker-filter-pill[aria-pressed="true"]{background:var(--dash-accent);border-color:var(--dash-accent);color:white;font-weight:700}
 #dashboard.dashboard-dark .broker-filter-pill[aria-pressed="true"]{color:#17212e}
-#dashboard .dashboard-account-filter{display:flex;align-items:center;gap:8px;color:var(--dash-sub);margin:0}
+#dashboard .dashboard-account-block{display:flex;flex-direction:column;gap:3px;align-items:stretch;padding-top:0}#dashboardAccountSummary{display:grid;grid-template-columns:1fr auto;gap:1px 14px;font-size:10px;line-height:12px;color:var(--dash-sub);font-variant-numeric:tabular-nums;padding:0 3px}#dashboardAccountSummary[hidden]{display:none}#dashboardAccountSummary strong{text-align:right;font-weight:600}#dashboard .dashboard-account-filter{display:flex;align-items:center;gap:8px;color:var(--dash-sub);margin:0}
 #dashboard .holdings-summary-ribbon{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:5px 18px;padding:7px 12px;margin:0 0 8px;border:1px solid var(--dash-border);border-radius:8px;background:var(--dash-card);color:var(--dash-text);font-size:12px;font-variant-numeric:tabular-nums}#dashboard .holdings-summary-ribbon[hidden]{display:none}#dashboard .holdings-summary-ribbon .summary-label{color:var(--dash-sub);font-weight:600}#dashboard .holdings-summary-ribbon .summary-item{display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap}#dashboard .holdings-summary-ribbon strong{font-size:13px}#dashboard .holdings-summary-ribbon .summary-caption{margin-right:auto;color:var(--dash-sub);font-size:11px}#dashboard .dashboard-account-filter select{width:auto;max-width:min(300px,70vw);background:var(--dash-card);color:var(--dash-text);border-color:var(--dash-border);padding:6px 9px}
 .account-edit-dialog{width:min(440px,calc(100vw - 32px));border:1px solid var(--border);border-radius:14px;padding:22px;color:#16283e;background:white}
 .account-edit-dialog::backdrop{background:#0d141e88}
@@ -149,7 +149,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
    <div><h2>Holdings</h2><small>Same saved columns as your Holdings view · per-ticker ↻ refresh</small></div>
    <div class="dashboard-holdings-tools"><label class="sr-only" for="dashboardHoldingsSearch">Search holdings</label><input type="search" id="dashboardHoldingsSearch" placeholder="Search ticker or account…" autocomplete="off"><button type="button" class="btn secondary" id="dashboardHoldingsColumns">⚙ Columns</button><button type="button" class="btn secondary" id="dashboardHoldingsFull">Full holdings</button></div>
   </div>
-  <div class="dashboard-holdings-filters"><div id="dashboardBrokerPills" role="group" aria-label="Filter holdings by brokerage"></div><label class="dashboard-account-filter">Account <select id="dashboardAccountFilter" aria-label="Filter dashboard holdings by account"></select></label></div><div id="dashboardHoldingsSummary" class="holdings-summary-ribbon" aria-label="Filtered holdings totals"></div><div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
+  <div class="dashboard-holdings-filters"><div id="dashboardBrokerPills" role="group" aria-label="Filter holdings by brokerage"></div><div class="dashboard-account-block"><label class="dashboard-account-filter">Account <select id="dashboardAccountFilter" aria-label="Filter dashboard holdings by account"></select></label><div id="dashboardAccountSummary" aria-label="Selected account income and cash" hidden></div></div></div><div id="dashboardHoldingsSummary" class="holdings-summary-ribbon" aria-label="Filtered holdings totals"></div><div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
   <div class="dashboard-holdings-footer"><span id="dashboardHoldingsCount" class="muted"></span><button id="dashboardHoldingsMore" class="btn secondary" type="button">Show more</button></div>
  </div>
  <div class="dashboard-secondary-grid">
@@ -506,7 +506,13 @@ function renderDashboardFilters(){
  rowLabel("Cash available","Estimated idle cash and money-market funds, adjusted for overlapping balances and Fidelity reconciliation; excludes margin buying power and is not confirmed settled cash.");columns.forEach(c=>cell(c.cash.value,"broker-filter-income","Estimated idle cash (USD); * incomplete or overlapping broker data. Not buying power or guaranteed deployable cash.",c.cash.partial));
  const sel=$("dashboardAccountFilter"),prior=sel.value,eligible=aa.filter(a=>!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker);
  sel.replaceChildren(new Option("All accounts",""),...eligible.map(a=>new Option(label(a),a.id)));
- sel.value=eligible.some(a=>a.id===prior)?prior:"";window.marketResearchScopeChanged?.();
+ sel.value=eligible.some(a=>a.id===prior)?prior:"";const account=eligible.find(a=>a.id===sel.value),summary=$("dashboardAccountSummary");summary.replaceChildren();summary.hidden=!account;
+ if(account){const actual=window.marketDashboardIncome?.totals([account]),projected=window.marketIncomeProjection?.dashboardTotals([account]),cash=dashboardAvailableCash([account]);const add=(name,data,tip)=>{const l=document.createElement("span"),v=document.createElement("strong");l.textContent=name;v.textContent=fmtIncome(data?.value)+(data?.partial&&!state.dashboardPrivacyHidden?"*":"");l.title=v.title=tip;summary.append(l,v)};
+ add("YTD Div",actual,"Actual calendar-year security dividends from SharePoint; excludes money market income and interest. * Partial coverage.");
+ add("Projected Annual Income",projected,"Full-year estimate based on current holdings, including money market income. * Missing rate or FX.");
+ add("Cash available",cash,"Estimated idle cash, adjusted for overlapping balances; not margin buying power or confirmed settled cash. * Incomplete or overlapping broker data.");
+ }
+ window.marketResearchScopeChanged?.();
 }
 
 function renderDashboardHoldings(){
