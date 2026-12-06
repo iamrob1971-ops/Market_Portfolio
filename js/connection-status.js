@@ -5,7 +5,7 @@ const nativeFetch=window.fetch.bind(window);
 const host=document.getElementById("gatewayConnectionStatus"),checkButton=document.getElementById("gatewayCheck"),signIn=document.getElementById("gatewaySignIn");
 if(!host||!checkButton||!signIn)return;
 let pending=null,lastCheck=0,verified=false,needsCheck=false,sequence=0;
-function show(message,level){host.textContent=message;host.dataset.level=level;signIn.hidden=level==="ok";}
+function show(message,level){host.textContent=message;host.dataset.level=level;signIn.hidden=verified;}
 function request(path){return nativeFetch(origin+path,{credentials:"include",cache:"no-store",headers:{Accept:"application/json"},signal:AbortSignal.timeout(12000)});}
 async function check(force=false){
  if(pending)return pending;
@@ -15,7 +15,7 @@ async function check(force=false){
   try{
    const r=await request("/api/status");
    if(token!==sequence)return;
-   if(r.status===401){verified=false;show("Microsoft sign-in required (HTTP 401). Saved data retained.","warn");return}
+   if(r.status===401){verified=false;show("Azure gateway session requires sign-in (HTTP 401). SharePoint authentication is separate. Saved data retained.","warn");return}
    if(r.status===403){verified=false;show("Azure access denied (HTTP 403). Check authorized Microsoft account.","warn");return}
    if(!r.ok){verified=false;show("Azure status unavailable (HTTP "+r.status+"). Saved data retained.","warn");return}
    const d=await r.json();
