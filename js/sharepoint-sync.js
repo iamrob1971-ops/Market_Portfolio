@@ -53,6 +53,7 @@ async function sync(direction){
  // Curated ticker note synchronization. Immutable revisions; no automatic chat upload.
  const rowNote=t=>t?.topicType==="security"&&t.archived===true&&t.title===t.topicKey+" — Row note";
  const rowField=f=>f.TopicType==="security"&&f.IsArchived===true&&f.Title===f.TopicKey+" — Row note"&&!f.IsDeleted;
+ function promptQueue(){return Array.isArray(state.researchPromptSyncQueue)?state.researchPromptSyncQueue:[];}
  let noteRunning=false,noteTimer=null,noteAttempts=0,noteStatus="Not synchronized yet.",noteReady=false;
  function noteNotify(message){noteStatus=message;window.dispatchEvent(new Event("market-ticker-note-sync"));const el=$("spTickerNoteStatus");if(el)el.textContent=message;}
  function noteQueue(){return Array.isArray(state.tickerNoteSyncQueue)?state.tickerNoteSyncQueue:[];}
@@ -67,7 +68,7 @@ async function sync(direction){
   let synced=0,downloaded=0,conflicts=0,needsRetry=false;
   try{
    await MarketSharePoint.run(async api=>{
-    const original=state,remoteT=remoteMap(await api.read(T),T),remoteM=remoteMap(await api.read(M),M);
+    const original=state,remoteT=remoteMap(await api.read(T),T),remoteM=remoteMap(await api.read(M),M),remoteP=remoteMap(await api.read(P),P);
     if(state!==original)throw Error("Local data changed during synchronization; retry.");
     const pending=noteQueue().slice(),known=new Set(noteKnown()),approved=new Set(pending.map(p=>p.messageId)),completed=new Set(),blocked=new Set();
     const localThreads=(state.aiThreads||[]).filter(rowNote);
@@ -94,17 +95,20 @@ async function sync(direction){
      if(!t){t={threadId:f.ThreadId,topicType:"security",topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),archived:true,revision:f.Revision||1,tierPreference:"local",messages:[]};threads.push(t);byId.set(t.threadId,t);}
      for(const m of revisions){const existing=(t.messages||[]).find(x=>x.messageId===m.MessageId);if(existing&&existing.content!==str(m.MessageText,60000)){conflicts++;continue;}if(!existing){t.messages.push(rowRevision(m));downloaded++;}known.add(m.MessageId);}
     }
+    const donePrompts=new Set();for(const id of promptQueue().slice()){const q=(state.aiPrompts||[]).find(x=>x.promptId===id);if(!q){donePrompts.add(id);continue;}const fields=promptFields(q),remote=remoteP.get(id);if(remote&&!same(fields,remote,P)){conflicts++;continue;}if(!remote){await api.insert(P,fields);remoteP.set(id,fields);}donePrompts.add(id);}if(state!==original)throw Error("Local data changed; retry.");state.aiPrompts??=[];for(const f of remoteP.values()){if(f.IsActive===false||!["security","portfolio","market"].includes(f.TopicType)||state.aiPrompts.some(x=>x.promptId===f.PromptId))continue;state.aiPrompts.push({promptId:f.PromptId,title:f.Title,text:str(f.PromptText,12000),topicType:f.TopicType,createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp()});}state.researchPromptSyncQueue=promptQueue().filter(id=>!donePrompts.has(id));
     state.aiThreads=threads;state.tickerNoteCloudIds=[...known];state.tickerNoteSyncQueue=noteQueue().filter(p=>!completed.has(p.messageId));
     await save();window.dispatchEvent(new Event("market-portfolio-sync-complete"));
    });
-   noteAttempts=0;noteNotify((conflicts?"Review concurrent or differing revisions in History; "+conflicts+" conflict(s), no existing records overwritten. ":"Ticker notes synchronized. ")+synced+" uploaded · "+downloaded+" retrieved · "+noteQueue().length+" pending.");
-  }catch(e){needsRetry=/Another SharePoint operation|Restoring Microsoft session/i.test(e.message);noteNotify("Ticker notes retained locally. "+e.message+" · "+noteQueue().length+" pending.");}
+   noteAttempts=0;noteNotify((conflicts?"Review concurrent or differing revisions in History; "+conflicts+" conflict(s), no existing records overwritten. ":"Ticker notes synchronized. ")+synced+" uploaded · "+downloaded+" retrieved · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts pending.");
+  }catch(e){needsRetry=/Another SharePoint operation|Restoring Microsoft session/i.test(e.message);noteNotify("Ticker notes retained locally. "+e.message+" · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts pending.");}
   finally{noteRunning=false;if(needsRetry&&noteAttempts++<6)scheduleNotes(1500+noteAttempts*1000);}
  }
  window.marketTickerNoteSync={
   localReady(){noteReady=true;retryNotes();},
   queue(t,m,base){if(!rowNote(t)||m.includedPosition)return;const q=noteQueue();if(!q.some(p=>p.messageId===m.messageId))state.tickerNoteSyncQueue=[...q,{threadId:t.threadId,messageId:m.messageId,baseId:base?.messageId||null,baseDate:base?.createdAt||null}];},
   unqueue(messageId){state.tickerNoteSyncQueue=noteQueue().filter(p=>p.messageId!==messageId);},
+  queuePrompt(p){if(!promptQueue().includes(p.promptId))state.researchPromptSyncQueue=[...promptQueue(),p.promptId];},
+  unqueuePrompt(id){state.researchPromptSyncQueue=promptQueue().filter(x=>x!==id);},
   retry:retryNotes,
   status:()=>noteStatus,
   revisionStatus:m=>!m?"No saved note":noteQueue().some(p=>p.messageId===m.messageId)?"Pending SharePoint sync":noteKnown().includes(m.messageId)?"Saved to SharePoint":"Saved locally",
