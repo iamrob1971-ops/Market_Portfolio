@@ -55,16 +55,16 @@ async function sync(direction){
  const rowField=f=>f.TopicType==="security"&&f.IsArchived===true&&f.Title===f.TopicKey+" — Row note"&&!f.IsDeleted;
  function sessionQueue(){return Array.isArray(state.researchSessionSyncQueue)?state.researchSessionSyncQueue:[];}
  function promptQueue(){return Array.isArray(state.researchPromptSyncQueue)?state.researchPromptSyncQueue:[];}
- let noteRunning=false,noteTimer=null,noteAttempts=0,noteStatus="Not synchronized yet.",noteReady=false;
+ let noteRunning=false,noteRequested=false,noteTimer=null,noteAttempts=0,noteStatus="Not synchronized yet.",noteReady=false;
  function noteNotify(message){noteStatus=message;window.dispatchEvent(new Event("market-ticker-note-sync"));const el=$("spTickerNoteStatus");if(el)el.textContent=message;}
  function noteQueue(){return Array.isArray(state.tickerNoteSyncQueue)?state.tickerNoteSyncQueue:[];}
  function noteKnown(){return Array.isArray(state.tickerNoteCloudIds)?state.tickerNoteCloudIds:[];}
  function scheduleNotes(delay=500){clearTimeout(noteTimer);noteTimer=setTimeout(()=>void syncTickerNotes(),delay);}
- function retryNotes(){noteAttempts=0;scheduleNotes(0);}
+ function retryNotes(){noteAttempts=0;if(noteRunning){noteRequested=true;return;}scheduleNotes(0);}
  function rowRevision(f){return {messageId:f.MessageId,role:"note",content:str(f.MessageText,60000),createdAt:date(f.CreatedAt)||stamp(),source:f.SourceReference||"",sourceDate:f.SourceDate?str(f.SourceDate,10):null,contextScope:f.ContextScope||"local_only",includedPosition:false,status:"manual",model:f.Model||"",tier:f.Tier||"local"};}
  async function syncTickerNotes(){
   if(!noteReady||!db||noteRunning)return;
-  if(!MarketSharePoint.isConnected()){noteNotify(noteQueue().length?"Ticker notes saved locally · pending Microsoft connection.":"Connect to Microsoft to retrieve ticker notes.");return;}
+  if(!MarketSharePoint.isConnected()){noteNotify(noteQueue().length||promptQueue().length||sessionQueue().length?"Research saved locally · pending Microsoft connection.":"Connect to Microsoft to retrieve saved research.");return;}
   noteRunning=true;noteNotify("Synchronizing ticker notes…");
   let synced=0,downloaded=0,conflicts=0,needsRetry=false;
   try{
@@ -103,7 +103,7 @@ async function sync(direction){
    });
    noteAttempts=0;noteNotify((conflicts?"Review concurrent or differing revisions in History; "+conflicts+" conflict(s), no existing records overwritten. ":"Ticker notes synchronized. ")+synced+" uploaded · "+downloaded+" retrieved · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");
   }catch(e){needsRetry=/Another SharePoint operation|Restoring Microsoft session/i.test(e.message);noteNotify("Ticker notes retained locally. "+e.message+" · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");}
-  finally{noteRunning=false;if(needsRetry&&noteAttempts++<6)scheduleNotes(1500+noteAttempts*1000);}
+  finally{noteRunning=false;if(noteRequested){noteRequested=false;scheduleNotes(500);}else if(needsRetry&&noteAttempts++<6)scheduleNotes(1500+noteAttempts*1000);}
  }
  window.marketTickerNoteSync={
   localReady(){noteReady=true;retryNotes();},
