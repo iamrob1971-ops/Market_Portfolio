@@ -40,15 +40,16 @@ status("Verified "+passed+" of 4 list schemas. No list records were read or chan
 let mailBusy=false;
 window.MarketMail={
  account:()=>account?.username||"",
- async authorize(interactive=false){
+ async authorize(interactive=false,mode="draft"){
+  const permission=mode==="send"?"Mail.Send":"Mail.ReadWrite";
   if(!account||restoring)throw Error("Connect to Microsoft in the SharePoint tab first.");
   if(mailBusy)throw Error("Mail authorization is already running.");
-  const selected=account,request={account:selected,scopes:["Mail.ReadWrite"]};
+  const selected=account,request={account:selected,scopes:[permission]};
   mailBusy=true;
   try{
    const result=interactive?await ensureApp().acquireTokenPopup(request):await ensureApp().acquireTokenSilent(request);
    if(!account||account.homeAccountId!==selected.homeAccountId||result.account?.homeAccountId!==selected.homeAccountId)throw Error("Microsoft account changed. Reopen the email dialog.");
-   if(!result.accessToken||!result.scopes?.some(s=>s.toLowerCase().split("/").at(-1)==="mail.readwrite"))throw Error("Mail.ReadWrite consent is required.");
+   if(!result.accessToken||!result.scopes?.some(s=>s.toLowerCase().split("/").at(-1)===permission.toLowerCase()))throw Error(permission+" consent is required.");
    return result.accessToken;
   }finally{mailBusy=false;}
  },
@@ -64,6 +65,15 @@ window.MarketMail={
   let result;try{result=await response.json()}catch(e){throw Error("Draft response could not be read. Check Outlook Drafts before retrying.");}
   if(!result.id||result.isDraft!==true)throw Error("Draft status could not be confirmed. Check Outlook Drafts before retrying.");
   return {id:result.id,webLink:result.webLink||""};
+ },
+ async send(subject,recipients,html,expectedAccount){
+  if(!expectedAccount||account?.username!==expectedAccount)throw Error("Microsoft account changed; reopen the email dialog.");
+  if(!subject||subject.length>255||!Array.isArray(recipients)||!recipients.length||recipients.length>20||typeof html!=="string"||!html||html.length>1000000)throw Error("Review subject, recipients and message size.");
+  const access=await this.authorize(false,"send");
+  if(account?.username!==expectedAccount)throw Error("Microsoft account changed; reopen the email dialog.");
+  let response;try{response=await fetch(BASE+"/me/sendMail",{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},body:JSON.stringify({message:{subject,body:{contentType:"HTML",content:html},toRecipients:recipients.map(address=>({emailAddress:{address}}))},saveToSentItems:true})});}catch{throw Error("Send could not be confirmed. Check Outlook Sent Items before trying again to avoid duplicate emails.");}
+  if(response.status!==202)throw Error("Microsoft returned HTTP "+response.status+". Send was not confirmed; check Sent Items before retrying.");
+  return {accepted:true};
  }
 };
 window.MarketSharePoint={
