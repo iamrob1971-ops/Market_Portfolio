@@ -12,20 +12,22 @@ const schema={
  Market_AI_Prompts:{Title:"text",PromptId:"text",TopicType:"choice",Category:"choice",PromptText:"text:multi",IsDefault:"boolean",IsActive:"boolean",IsPinned:"boolean",SortOrder:"number",CreatedAt:"dateTime",UpdatedAt:"dateTime",Revision:"number"}
 };
 const ids={Market_AI_Threads:"ThreadId",Market_AI_Messages:"MessageId",Market_Checkpoints:"CheckpointId",Market_AI_Prompts:"PromptId"};
-let app=null,account=null,busy=false;
+let app=null,account=null,busy=false,restoring=false;
 const nav=document.querySelector("main nav");if(!nav)return;
 const button=document.createElement("button");button.type="button";button.textContent="SharePoint";button.dataset.tab="sharepoint-connection";nav.append(button);
 const panel=document.createElement("section");panel.id="sharepoint-connection";panel.className="tab";panel.innerHTML='<div class="card"><h2>SharePoint connection</h2><p class="muted">Connect to Microsoft and verify the four configured Market lists. Verification reads metadata only. Separate manual synchronization controls below transfer selected records after review. No permission changes are made.</p><p><strong>Site:</strong> rmr1971.sharepoint.com/sites/Bible_App</p><div class="actions"><button type="button" class="btn" id="marketSpConnect">Connect to Microsoft</button><button type="button" class="btn secondary" id="marketSpVerify" disabled>Verify lists and schema</button><button type="button" class="btn secondary" id="marketSpDisconnect" disabled>Disconnect</button></div><p id="marketSpStatus" role="status" class="muted">Not connected.</p><div id="marketSpResults"></div></div>';nav.parentNode.append(panel);
 button.onclick=()=>tab("sharepoint-connection");
 const el=id=>document.getElementById(id),status=s=>el("marketSpStatus").textContent=s;
-function controls(){el("marketSpConnect").disabled=busy||!!account;el("marketSpVerify").disabled=busy||!account;el("marketSpDisconnect").disabled=busy||!account}
+function controls(){el("marketSpConnect").disabled=busy||restoring||!!account;el("marketSpVerify").disabled=busy||!account;el("marketSpDisconnect").disabled=busy||!account}
 function ensureApp(){if(app)return app;if(!window.msal)throw Error("Microsoft sign-in library did not load. Refresh and check browser network settings.");app=new msal.PublicClientApplication({auth:{clientId:CLIENT,authority:"https://login.microsoftonline.com/"+TENANT,redirectUri:REDIRECT,navigateToLoginRequestUrl:false},cache:{cacheLocation:"sessionStorage",storeAuthStateInCookie:false}});return app}
-async function token(){try{return (await app.acquireTokenSilent({account,scopes})).accessToken}catch(e){return (await app.acquireTokenPopup({account,scopes})).accessToken}}
+function announce(){window.dispatchEvent(new Event("market-sp-connected"))}
+async function restore(){if(busy||restoring||account)return;restoring=true;controls();status("Checking saved Microsoft session…");try{const client=ensureApp(),cached=client.getAllAccounts().filter(a=>a.tenantId===TENANT),active=client.getActiveAccount();const candidate=active&&cached.some(a=>a.homeAccountId===active.homeAccountId)?active:cached.length===1?cached[0]:null;if(!candidate){status(cached.length>1?"Select your Microsoft account to continue.":"Microsoft sign-in required.");return;}const result=await client.acquireTokenSilent({account:candidate,scopes});account=result.account||candidate;client.setActiveAccount(account);status("Microsoft session restored · connected.");}catch(e){status("Microsoft session could not be restored. Connect to Microsoft to continue.");}finally{restoring=false;controls();if(account)announce();}}
+async function token(){try{return (await app.acquireTokenSilent({account,scopes})).accessToken}catch(e){if(e instanceof msal.InteractionRequiredAuthError||["interaction_required","login_required","consent_required"].includes(e.errorCode)){account=null;status("Microsoft session expired. Select Connect to Microsoft to renew.");window.dispatchEvent(new Event("market-sp-disconnected"));throw Error("Microsoft sign-in required. Select Connect to Microsoft.");}throw e;}}
 async function get(url,access){const u=new URL(url);if(u.origin!=="https://graph.microsoft.com")throw Error("Unexpected Graph endpoint.");const res=await fetch(u.href,{headers:{Authorization:"Bearer "+access}});if(!res.ok)throw Error("Microsoft Graph returned HTTP "+res.status+". Check consent and site permissions.");return res.json()}
 async function pages(url,access){const out=[];while(url){const data=await get(url,access);out.push(...(data.value||[]));url=data["@odata.nextLink"]||null}return out}
 function typeMatches(column,type){if(type==="text:multi")return !!column.text&&column.text.allowMultipleLines===true;if(type==="text")return !!column.text&&column.text.allowMultipleLines!==true;return !!column[type]}
 function renderResult(name,lines,ok){const card=document.createElement("div");card.className="card";const h=document.createElement("h3");h.textContent=(ok?"✓ ":"Review: ")+name;card.append(h);for(const line of lines){const p=document.createElement("p");p.className="muted";p.textContent=line;card.append(p)}el("marketSpResults").append(card)}
-el("marketSpConnect").onclick=async()=>{busy=true;controls();try{const result=await ensureApp().loginPopup({scopes,prompt:"select_account"});account=result.account;if(!account)throw Error("No signed-in account returned.");status("Connected. Loading portfolio configuration automatically.")}catch(e){account=null;status("Sign-in failed: "+(e.errorCode||e.message||"Unknown error"))}finally{busy=false;controls();if(account)window.dispatchEvent(new Event("market-sp-connected"));}};
+el("marketSpConnect").onclick=async()=>{if(busy||restoring||account)return;busy=true;controls();try{const client=ensureApp(),cached=client.getAllAccounts().filter(a=>a.tenantId===TENANT);const result=await client.loginPopup({scopes,...(cached.length>1?{prompt:"select_account"}:cached.length===1?{loginHint:cached[0].username}:{})});account=result.account;if(!account||account.tenantId!==TENANT){account=null;throw Error("Select an account from the configured Microsoft tenant.");}client.setActiveAccount(account);status("Connected. Loading portfolio configuration automatically.")}catch(e){account=null;status("Sign-in failed: "+(e.errorCode||e.message||"Unknown error"))}finally{busy=false;controls();if(account)window.dispatchEvent(new Event("market-sp-connected"));}};
 el("marketSpDisconnect").onclick=async()=>{busy=true;controls();try{if(app&&account)await app.logoutPopup({account,postLogoutRedirectUri:REDIRECT,mainWindowRedirectUri:REDIRECT});account=null;el("marketSpResults").replaceChildren();status("Disconnected.");window.dispatchEvent(new Event("market-sp-disconnected"))}catch(e){status("Disconnect failed. Close this tab to clear its session cache.")}finally{busy=false;controls()}};
 el("marketSpVerify").onclick=async()=>{busy=true;controls();el("marketSpResults").replaceChildren();status("Checking site and list metadata…");try{const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access);const lists=await pages(BASE+"/sites/"+encodeURIComponent(site.id)+"/lists?$select=id,name,displayName",access);let passed=0;
 for(const [name,expected] of Object.entries(schema)){const list=lists.find(x=>x.name===name||x.displayName===name);if(!list){renderResult(name,["List not found."],false);continue}
@@ -38,7 +40,7 @@ window.MarketSharePoint={
  isConnected:()=>!!account,
  // Independent configuration list; existing AI/transaction synchronization is unchanged.
  async configurations(work){
-  if(busy||!account)throw Error("Connect to Microsoft first, and finish any active SharePoint operation.");
+  if(restoring)throw Error("Restoring Microsoft session; try again shortly.");if(!account)throw Error("Connect to Microsoft first.");if(busy)throw Error("Another SharePoint operation is running; no new sign-in is needed.");
   busy=true;controls();
   try{
    const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access),path=BASE+"/sites/"+encodeURIComponent(site.id)+"/lists/b526bbe1-ea5e-49a0-bfbb-a950f098c781";
@@ -55,7 +57,7 @@ window.MarketSharePoint={
  },
  // Dedicated ledger discovery; does not alter existing list schemas.
  async transactions(work){
-  if(busy||!account)throw Error("Connect to Microsoft first, and finish any active operation.");
+  if(restoring)throw Error("Restoring Microsoft session; try again shortly.");if(!account)throw Error("Connect to Microsoft first.");if(busy)throw Error("Another SharePoint operation is running; no new sign-in is needed.");
   busy=true;controls();
   try{
    const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access);
@@ -78,7 +80,7 @@ window.MarketSharePoint={
  },
 
  async run(work){
-  if(busy||!account)throw Error("Connect to Microsoft first, and finish any active operation.");
+  if(restoring)throw Error("Restoring Microsoft session; try again shortly.");if(!account)throw Error("Connect to Microsoft first.");if(busy)throw Error("Another SharePoint operation is running; no new sign-in is needed.");
   busy=true;controls();
   try{
    const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access);
@@ -109,4 +111,6 @@ window.MarketSharePoint={
 };
 
 controls();
+// Defer until all listeners in the application have registered.
+setTimeout(()=>void restore(),0);
 })();
