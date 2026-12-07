@@ -152,8 +152,14 @@ function storeMarketQuote(symbol,q){
 const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
 async function schwabBatchDetailed(symbols){
  const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
- if(!r.ok)throw Error("Schwab HTTP "+r.status);
+ if(!r.ok){
+  let detail="";try{const d=await r.json();if(typeof d.error==="string")detail=d.error.slice(0,300);}catch{}
+  const message="Schwab HTTP "+r.status+(detail?" · "+detail:"");
+  if(r.status===401||r.status===403)window.marketSchwabQuoteAuthFailure?.("Schwab authorization failed · HTTP "+r.status);
+  throw Error(message);
+ }
  const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Invalid Schwab response");
+ window.marketSchwabQuoteAuthSuccess?.();
  return symbols.map(symbol=>{
   const q=d.quotes.find(x=>x.symbol===symbol);
   const fail=error=>({symbol,ok:false,source:"Charles Schwab",error});
