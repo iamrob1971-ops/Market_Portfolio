@@ -150,12 +150,22 @@ function storeMarketQuote(symbol,q){
  return true;
 }
 const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
-async function schwabBatch(symbols){
+async function schwabBatchDetailed(symbols){
  const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
  if(!r.ok)throw Error("Schwab HTTP "+r.status);
  const d=await r.json();if(d.source!=="Charles Schwab Market Data"||!Array.isArray(d.quotes))throw Error("Invalid Schwab response");
- return d.quotes.filter(q=>q.available&&["EQUITY","ETF"].includes(q.assetType)&&Number(q.lastPrice)>0&&marketQuoteAgeOK(q.tradeTime)).map(q=>({symbol:q.symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,source:"Charles Schwab",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000}));
+ return symbols.map(symbol=>{
+  const q=d.quotes.find(x=>x.symbol===symbol);
+  const fail=error=>({symbol,ok:false,source:"Charles Schwab",error});
+  if(!q?.available)return fail("Schwab: no available quote");
+  if(!["EQUITY","ETF"].includes(q.assetType))return fail("Schwab: unsupported asset type "+String(q.assetType||"unknown"));
+  if(q.currency&&q.currency!=="USD")return fail("Schwab: unexpected currency");
+  if(!(Number(q.lastPrice)>0))return fail("Schwab: no positive last price");
+  if(!marketQuoteAgeOK(q.tradeTime))return fail("Schwab: stale or invalid trade timestamp ("+String(q.tradeTime||"missing")+")");
+  return {symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,source:"Charles Schwab",currency:"USD",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000};
+ });
 }
+async function schwabBatch(symbols){return (await schwabBatchDetailed(symbols)).filter(q=>q.ok);}
 const eodExplicit=s=>/^[A-Z0-9][A-Z0-9.-]{0,14}\.(OL|US)$/.test(s);
 function eodSymbol(s){return state.quoteProviderOverrides?.[s]|| (eodExplicit(s)?s:null)}
 function showEodUsage(d){
@@ -228,28 +238,64 @@ function showQuotePreview(){
  textStatus(quotes.length,refreshTargetCount,good,bad,stopRequested?"Stopped early; available results shown":"Review retrieved prices before applying");
 }
 let refreshTargetCount=0;
+async function collectPortfolioQuotes(ss,{schwab,eod,fallback,mapped,stopped,report}){
+ const us=ss.filter(s=>!mapped(s)),foreign=ss.filter(s=>mapped(s)),results=new Map(),issues=new Map(),diagnostics=new Map();let fallbackStopped="",consecutive=0,schwabStopped="";
+ const recordIssue=msg=>diagnostics.set(msg,(diagnostics.get(msg)||0)+1);
+ const counts=()=>{const vals=[...results.values()];return {schwab:vals.filter(q=>q.ok&&q.source==="Charles Schwab").length,eod:vals.filter(q=>q.ok&&String(q.source).startsWith("EODHD")).length,fallback:vals.filter(q=>q.ok&&q.source!=="Charles Schwab"&&!String(q.source).startsWith("EODHD")).length,unavailable:vals.filter(q=>!q.ok).length,checked:results.size,remaining:issues.size};};
+ const diagnosticsText=()=>[...diagnostics].slice(0,5).map(([msg,n])=>msg+(n>1?" ×"+n:"")).join("; ");
+ const update=stage=>report(stage,counts(),diagnosticsText());
+ const valid=q=>q?.ok&&Number(q.price)>0&&marketQuoteAgeOK(q.asof);
+ const normalize=(q,s,provider)=>valid(q)?q:{symbol:s,ok:false,source:provider,error:q?.error||provider+": stale, invalid or unavailable quote"};
+ const systemic=e=>/HTTP (401|403|429|500|502|503|504)\b|Failed to fetch|NetworkError|network request failed|AbortError|TimeoutError|timed out|not configured|missing.*(?:key|token)|unauthoriz|invalid api key/i.test(String(e?.message||e));
+ const remember=(s,q)=>{if(q.ok)results.set(s,q);else{issues.set(s,q);recordIssue(q.error.replace(/ \([^)]*\)$/,""));}};
+ // Complete all eligible Schwab requests before any individual Finnhub calls.
+ for(let i=0;i<us.length&&!stopped();i+=20){
+  const batch=us.slice(i,i+20),label="Schwab batch "+(Math.floor(i/20)+1)+" of "+Math.ceil(us.length/20)+" ("+batch.length+" tickers)";
+  if(schwabStopped){for(const s of batch)issues.set(s,{symbol:s,ok:false,source:"Charles Schwab",error:"Schwab skipped: "+schwabStopped});continue;}
+  update(label+" · requesting");
+  try{const returned=await schwab(batch);for(const s of batch)remember(s,normalize(returned.find(q=>q.symbol===s),s,"Schwab"));}
+  catch(e){const msg=String(e.message||e);recordIssue(msg);for(const s of batch)issues.set(s,{symbol:s,ok:false,source:"Charles Schwab",error:msg});if(/HTTP (401|403|429)\b/.test(msg))schwabStopped=msg;}
+  update(label+" · complete");
+ }
+ // Explicit EODHD mappings never fall through to an unrelated US quote.
+ for(let i=0;i<foreign.length&&!stopped();i+=20){
+  const batch=foreign.slice(i,i+20),label="EODHD batch "+(Math.floor(i/20)+1)+" of "+Math.ceil(foreign.length/20);
+  update(label+" · requesting");
+  try{const returned=await eod(batch);for(const s of batch){const q=normalize(returned.find(q=>q.symbol===s),s,"EODHD");results.set(s,q);if(!q.ok)recordIssue(q.error);}}
+  catch(e){const msg="EODHD: "+String(e.message||e);recordIssue(msg);for(const s of batch)results.set(s,{symbol:s,ok:false,source:"EODHD",error:msg});}
+  update(label+" · complete");
+ }
+ const missing=[...issues.keys()];
+ for(let i=0;i<missing.length&&!stopped();i++){
+  const symbol=missing[i],primary=issues.get(symbol);
+  if(fallbackStopped){results.set(symbol,{...primary,error:primary.error+"; Finnhub skipped: "+fallbackStopped});issues.delete(symbol);continue;}
+  update("Finnhub fallback "+(i+1)+" of "+missing.length+" · "+symbol);
+  try{
+   const q=normalize(await fallback(symbol),symbol,"Finnhub");
+   if(!q.ok)throw Error(q.error);
+   results.set(symbol,{...q,source:q.source||"Finnhub"});consecutive=0;
+  }catch(e){
+   const msg=String(e.message||e);recordIssue("Finnhub: "+msg);results.set(symbol,{...primary,error:primary.error+"; Finnhub: "+msg});consecutive++;
+   if(systemic(e)||consecutive>=3){fallbackStopped=systemic(e)?msg:"3 consecutive unsuccessful requests";recordIssue("Finnhub stopped: "+fallbackStopped);}
+  }
+  issues.delete(symbol);update("Finnhub fallback "+(i+1)+" of "+missing.length+" · "+symbol);
+ }
+ return {quotes:ss.filter(s=>results.has(s)||issues.has(s)).map(s=>results.get(s)||issues.get(s)),diagnostics:diagnosticsText(),fallbackStopped};
+}
 async function refreshPortfolioPrices(ss){
  if(busy||singleRefreshing){status("Another quote refresh is in progress.");return;}
- if(!ss.length){status("No eligible stock / ETF tickers in selected owner view.");return;}
+ ss=[...new Set(ss)];if(!ss.length){status("No eligible stock / ETF tickers in selected owner view.");return;}
  busy=true;stopRequested=false;refreshTargetCount=ss.length;quotes=[];const started=performance.now();
  el("fh-refresh").disabled=true;el("fh-stop").disabled=false;el("fh-apply").disabled=true;
  try{
-  for(let i=0;i<ss.length&&!stopRequested;i+=20){
-   const chunk=ss.slice(i,i+20);status("Schwab batch "+(i+1)+"–"+(i+chunk.length)+" of "+ss.length);
-   let received=[];try{const us=chunk.filter(s=>!eodSymbol(s));if(us.length)received=await schwabBatch(us)}catch(e){status(e.message+"; trying Finnhub fallback.")}
-   const foreign=chunk.filter(s=>eodSymbol(s));if(foreign.length){try{received.push(...await eodBatch(foreign))}catch(e){received.push(...foreign.map(symbol=>({symbol,ok:false,error:e.message})))}}
-   for(const symbol of chunk){
-    if(stopRequested)break;
-    let q=received.find(q=>q.symbol===symbol);
-    if(!q){try{q=await fallbackQuote(symbol)}catch(e){q={symbol,ok:false,error:e.message}}}
-    const age=Date.now()-Date.parse(q.asof);if(q.ok&&!marketQuoteAgeOK(q.asof))q={symbol,ok:false,error:"Trade timestamp stale or invalid"};
-    quotes.push(q);
-    textStatus(quotes.length,ss.length,quotes.filter(q=>q.ok).length,quotes.filter(q=>!q.ok).length,"Last processed: "+symbol);
-   }
-  }
+  const result=await collectPortfolioQuotes(ss,{schwab:schwabBatchDetailed,eod:eodBatch,fallback:fallbackQuote,mapped:eodSymbol,stopped:()=>stopRequested,report:(stage,c,errors)=>status(stage+" · "+c.schwab+" Schwab · "+c.eod+" EODHD · "+c.fallback+" Finnhub · "+c.remaining+" awaiting fallback · "+c.unavailable+" unavailable"+(errors?" · "+errors:""))});
+  quotes=result.quotes;
   const accepted=quotes.filter(q=>q.ok&&storeMarketQuote(q.symbol,q)).length;
   if(accepted){await save();document.dispatchEvent(new CustomEvent("market-quote-updated",{detail:{fullRefresh:true}}))}
-  showQuotePreview();status(accepted+" prices updated · "+quotes.filter(q=>q.ok&&q.source==="Charles Schwab").length+" Schwab · "+quotes.filter(q=>q.ok&&q.source!=="Charles Schwab").length+" fallback · "+quotes.filter(q=>!q.ok).length+" unavailable · "+((performance.now()-started)/1000).toFixed(1)+"s · "+new Date().toLocaleTimeString()+". Broker snapshots unchanged.");toast(accepted+" market prices updated.");
+  showQuotePreview();
+  const good=quotes.filter(q=>q.ok),schwab=good.filter(q=>q.source==="Charles Schwab").length,eod=good.filter(q=>String(q.source).startsWith("EODHD")).length;
+  status((stopRequested?"Stopped · ":"")+accepted+" prices updated · "+schwab+" Schwab · "+eod+" EODHD · "+(good.length-schwab-eod)+" Finnhub · "+(quotes.length-good.length)+" unavailable · "+(ss.length-quotes.length)+" not attempted · "+((performance.now()-started)/1000).toFixed(1)+"s"+(result.diagnostics?" · "+result.diagnostics:"")+". Broker snapshots unchanged.");
+  toast(accepted+" market prices updated."+(result.fallbackStopped?" Finnhub fallback stopped; see price status.":""));
  }catch(e){status("Refresh failed: "+e.message);toast(e.message)}finally{busy=false;el("fh-refresh").disabled=false;el("fh-stop").disabled=true}
 }
 el("fh-refresh").onclick=()=>{const max=el("fh-max").value;void refreshPortfolioPrices(max==="all"?allQuoteSymbols():allQuoteSymbols().slice(0,Number(max)))};
