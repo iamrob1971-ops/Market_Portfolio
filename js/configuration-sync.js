@@ -1,4 +1,4 @@
-/* Account metadata sync only; no positions, balances or credentials. */
+/* Account metadata and watchlist configuration; no positions, balances or credentials. */
 (function mount(accountKey){
  "use strict";
  const host=document.getElementById("accounts"),sp=document.getElementById("sharepoint-connection");
@@ -10,6 +10,23 @@
  const card=sp.firstElementChild;card.append(spStatus,seed);
  let localReady=false,remote=new Map(),initialized=false,loaded=false,tail=Promise.resolve(),conflicts=new Set(),seeding=false;
  const stamp=()=>new Date().toISOString(),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const watchKey="settings:watchlists-v1",defaultGroups=()=>[{id:"focus",name:"Focus",symbols:[]}];
+ const watchData=()=>({groups:JSON.parse(JSON.stringify(state.focusGroups||defaultGroups())),columns:Array.isArray(state.watchlistColumns)?[...state.watchlistColumns]:null});
+ const meaningful=d=>d.groups.some(g=>g.symbols.length||g.name!=="Focus")||d.groups.length!==1||d.columns!==null;
+ const watchStatus=document.getElementById("fw-sync-status"),watchLocal=document.getElementById("fw-sync-local"),watchCloud=document.getElementById("fw-sync-cloud"),watchRetry=document.getElementById("fw-sync-retry");
+ function watchMessage(s){if(watchStatus)watchStatus.textContent=s;if(watchLocal)watchLocal.hidden=!conflicts.has(watchKey);if(watchCloud)watchCloud.hidden=!conflicts.has(watchKey);}
+ function watchDescribe(){if(conflicts.has(watchKey))return "Watchlist conflict · choose which version to retain. Neither version was overwritten.";if(pending()[watchKey])return "Watchlists saved locally · SharePoint sync pending.";if(remote.has(watchKey))return "Watchlists synchronized to SharePoint.";return "Watchlists ready · changes automatically synchronize.";}
+ function applyWatch(d){state.focusGroups=JSON.parse(JSON.stringify(d.groups));if(d.columns===null)delete state.watchlistColumns;else state.watchlistColumns=[...d.columns];}
+ function markWatchlist(){const data=watchData();if(!validWatch(data))throw Error("Invalid watchlist configuration.");if(conflicts.has(watchKey))throw Error("Resolve the watchlist sync conflict before editing.");return mark(watchKey,"Preference",data);}
+ function validWatch(d){return !!d&&Array.isArray(d.groups)&&d.groups.length>0&&new Set(d.groups.map(g=>g?.id)).size===d.groups.length&&d.groups.every(g=>g&&typeof g.id==="string"&&g.id.length>0&&typeof g.name==="string"&&g.name.trim().length>0&&Array.isArray(g.symbols)&&new Set(g.symbols).size===g.symbols.length&&g.symbols.every(s=>typeof s==="string"&&/^[A-Z][A-Z0-9.-]{0,14}(?::[A-Z0-9]{4})?$/.test(s)))&&(d.columns===null||Array.isArray(d.columns)&&d.columns.every(s=>["symbol","last","prior","change","pct","volume","open","high","low","range","yield","source","time"].includes(s)));}
+ function prepareWatch(){
+  const local=watchData(),r=remote.get(watchKey),p=pending(),b=bases();
+  if(p[watchKey])return;
+  if(r){
+   if(!b[watchKey]&&meaningful(local)&&!same(local,r.data)){p[watchKey]={type:"Preference",data:local,base:null};conflicts.add(watchKey);}
+  }else if(meaningful(local)){p[watchKey]={type:"Preference",data:local,base:b[watchKey]??null};}
+ }
+
  const pending=()=>state.configSyncPending??={};
  const bases=()=>state.configSyncBases??={};
  const connected=()=>window.MarketSharePoint?.isConnected();
@@ -21,25 +38,26 @@
   if(!d||typeof d!=="object")return false;
   if(type==="Owner")return typeof d.id==="string"&&d.id.length>0&&typeof d.name==="string"&&!!d.name.trim()&&typeof d.primary==="boolean";
   if(type==="Account")return typeof d.nickname==="string"&&!!d.nickname.trim()&&typeof d.ownerId==="string"&&!!d.ownerId&&typeof d.accountType==="string"&&!!d.accountType;
-  return type==="Preference"&&typeof d.seedId==="string"&&["initializing","complete"].includes(d.status);
+  return type==="Preference"&&(validWatch(d)||typeof d.seedId==="string"&&["initializing","complete"].includes(d.status));
  }
  function parse(items){
   const out=new Map();
   for(const i of items){const f=i.fields||{},k=f.ConfigKey,t=f.ConfigType;
-   if(k!==marker&&t!=="Account"&&t!=="Owner")continue;
+   if(k!==marker&&k!==watchKey&&t!=="Account"&&t!=="Owner")continue;
    if(typeof k!=="string"||!k||out.has(k)||Number(f.SchemaVersion)!==1||!Number.isInteger(Number(f.Revision))||Number(f.Revision)<1)throw Error("Invalid or duplicate account configuration record.");
    let data;try{data=JSON.parse(f.ConfigData)}catch(e){throw Error("Invalid configuration JSON.");}
-   if(!valid(t,data)||(k===marker&&t!=="Preference")||(t==="Owner"&&k!=="owner:"+data.id)||(t==="Account"&&!k.startsWith("account:")))throw Error("Invalid account configuration content.");
+   if(!(k===watchKey?t==="Preference"&&validWatch(data):valid(t,data))||(k===marker&&t!=="Preference")||(t==="Owner"&&k!=="owner:"+data.id)||(t==="Account"&&!k.startsWith("account:")))throw Error("Invalid account configuration content.");
    out.set(k,{id:i.id,etag:i.eTag||i["@odata.etag"]||null,type:t,data,revision:Number(f.Revision)});
   }
   return out;
  }
- function fields(k,t,d,revision){return {Title:k,ConfigKey:k,ConfigType:t,ConfigData:JSON.stringify(d),SchemaVersion:1,Revision:revision,LastSyncedAt:stamp(),Description:t==="Account"?"Account reporting configuration":t==="Owner"?"Owner reporting group":"Initial configuration migration"};}
+ function fields(k,t,d,revision){return {Title:k,ConfigKey:k,ConfigType:t,ConfigData:JSON.stringify(d),SchemaVersion:1,Revision:revision,LastSyncedAt:stamp(),Description:k===watchKey?"Watchlist groups and display preferences":t==="Account"?"Account reporting configuration":t==="Owner"?"Owner reporting group":"Initial configuration migration"};}
  function apply(){
   if(!initialized||!localReady)return;
   const p=pending(),b=bases();
   for(const [k,r] of remote){
    if(k===marker||Object.hasOwn(p,k))continue;
+   if(k===watchKey){applyWatch(r.data);b[k]=r.etag;continue;}
    if(r.type==="Owner"){const d=r.data,o=state.owners.find(x=>x.id===d.id);if(o)Object.assign(o,d);else state.owners.push({...d});b[k]=r.etag;}
   }
   for(const a of state.accounts){const k=accountKey(a),r=remote.get(k);if(!r||r.type!=="Account"||Object.hasOwn(p,k)||!state.owners.some(o=>o.id===r.data.ownerId))continue;
@@ -59,6 +77,7 @@
   let writes=0;conflicts.clear();
   await window.MarketSharePoint.configurations(async api=>{
    setRemote(await api.read());if(!initialized)return;
+   prepareWatch();
    for(const [k,p] of Object.entries(pending())){
     if(!valid(p.type,p.data))throw Error("Invalid pending configuration.");
     const r=remote.get(k);
@@ -71,12 +90,12 @@
    for(const [k,p] of Object.entries(pending())){const r=remote.get(k);if(r&&r.type===p.type&&same(r.data,p.data))delete pending()[k];}
    apply();
   });
-  if(initialized){await save();message(describe());}
+  if(initialized){await save();message(describe());watchMessage(watchDescribe());}else watchMessage("Watchlists saved locally · initialize account configuration in SharePoint first.");
   if(writes&&!Object.keys(pending()).length)toast("Account configuration saved to SharePoint");
   return initialized&&!Object.keys(pending()).length;
  }
  function enqueue(work){const next=tail.then(work,work);tail=next.catch(()=>{});return next;}
- function sync(){return enqueue(async()=>{if(!localReady||!connected()){message("Account configuration saved locally only · connect to Microsoft to synchronize.");return false;}message("Synchronizing account configuration…");try{return await refreshAndFlush()}catch(e){message("Configuration not synchronized: "+e.message);return false;}});}
+ function sync(){return enqueue(async()=>{if(!localReady||!connected()){message("Account configuration saved locally only · connect to Microsoft to synchronize.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");return false;}message("Synchronizing account configuration…");watchMessage("Synchronizing watchlists…");try{return await refreshAndFlush()}catch(e){message("Configuration not synchronized: "+e.message);watchMessage("Watchlists retained locally · "+e.message);return false;}});}
  async function edited(){const ok=await sync();if(!ok)toast("Configuration saved locally only — see sync status");else toast("Account configuration saved to SharePoint");}
  async function initialize(){
   if(seeding||!localReady||!connected())return;
@@ -104,8 +123,13 @@
  }
  seed.onclick=()=>void initialize();
  window.addEventListener("market-sp-connected",()=>{if(localReady)void sync();});
- window.addEventListener("market-sp-disconnected",()=>{initialized=false;loaded=false;remote.clear();seed.hidden=true;message("Configuration: Microsoft disconnected. Local configuration retained.");});
- window.marketConfigSync={localReady(){localReady=true;if(connected())void sync();else message("Configuration: connect to Microsoft to synchronize account labels and owners.");},beforeSave:apply,markAccount,markOwner,edited};
+ window.addEventListener("market-sp-disconnected",()=>{initialized=false;loaded=false;remote.clear();seed.hidden=true;message("Configuration: Microsoft disconnected. Local configuration retained.");watchMessage("Watchlists retained locally · Microsoft disconnected.");});
+ if(watchRetry)watchRetry.onclick=()=>void sync();
+ if(watchLocal)watchLocal.onclick=()=>{if(!conflicts.has(watchKey)||!confirm("Replace the cloud watchlist with this device's watchlist?"))return;mark(watchKey,"Preference",watchData());void save().then(sync).catch(e=>watchMessage(e.message));};
+ if(watchCloud)watchCloud.onclick=()=>{const r=remote.get(watchKey);if(!r||!conflicts.has(watchKey)||!confirm("Discard this device's conflicting watchlist and use the SharePoint version?"))return;delete pending()[watchKey];conflicts.delete(watchKey);applyWatch(r.data);bases()[watchKey]=r.etag;void save().then(sync).catch(e=>watchMessage(e.message));};
+ window.addEventListener("focus",()=>{if(localReady&&connected())void sync();});
+ window.addEventListener("market-portfolio-restored",()=>{if(localReady&&connected())void sync();});
+ window.marketConfigSync={localReady(){localReady=true;if(connected())void sync();else{message("Configuration: connect to Microsoft to synchronize account labels and owners.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");}},beforeSave:apply,markAccount,markOwner,markWatchlist,edited,syncWatchlist:sync,watchlistConflict:()=>conflicts.has(watchKey)};
 })(function accountKey(a){
  const p=a.connected;if(!p)return null;
  const broker=String(p.brokerKey||a.broker||"").toLowerCase().replace(/[^a-z0-9]/g,"");
