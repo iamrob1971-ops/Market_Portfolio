@@ -164,7 +164,7 @@ async function schwabBatchDetailed(symbols){
   const q=d.quotes.find(x=>x.symbol===symbol);
   const fail=error=>({symbol,ok:false,source:"Charles Schwab",error});
   if(!q?.available)return fail("Schwab: no available quote");
-  if(!["EQUITY","ETF"].includes(q.assetType))return fail("Schwab: unsupported asset type "+String(q.assetType||"unknown"));
+  if(!["EQUITY","ETF","MUTUAL_FUND","CLOSED_END_FUND"].includes(q.assetType))return fail("Schwab: unsupported asset type "+String(q.assetType||"unknown"));
   if(q.currency&&q.currency!=="USD")return fail("Schwab: unexpected currency");
   if(!(Number(q.lastPrice)>0))return fail("Schwab: no positive last price");
   if(!marketQuoteAgeOK(q.tradeTime))return fail("Schwab: stale or invalid trade timestamp ("+String(q.tradeTime||"missing")+")");
@@ -202,13 +202,13 @@ async function fallbackQuote(symbol){
  const wait=Math.max(0,1500-(Date.now()-lastStart));if(wait)await delay(wait);lastStart=Date.now();
  let r;
  if(key){
-  r=await fetch("https://api.finnhub.io/api/v1/quote?symbol="+encodeURIComponent(symbol),{headers:{"X-Finnhub-Token":key},cache:"no-store",signal:AbortSignal.timeout(15000)});
+  try{r=await fetch("https://api.finnhub.io/api/v1/quote?symbol="+encodeURIComponent(symbol),{headers:{"X-Finnhub-Token":key},cache:"no-store",signal:AbortSignal.timeout(15000)});}catch(e){throw Error("Finnhub browser request: "+e.message+" (network/CORS or timeout; check browser token and connectivity)");}
   if(!r.ok)throw Error("Finnhub HTTP "+r.status);
   const d=await r.json();if(!(d.c>0)||!(d.t>0))throw Error("No valid fallback quote");
   return {symbol,price:d.c,previousClose:d.pc,asof:new Date(d.t*1000).toISOString(),source:"Finnhub",ok:true};
  }
- r=await fetch(schwabOrigin+"/api/quotes",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbols:[symbol]}),signal:AbortSignal.timeout(20000)});
- if(!r.ok)throw Error("Finnhub gateway HTTP "+r.status);
+ try{r=await fetch(schwabOrigin+"/api/quotes",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbols:[symbol]}),signal:AbortSignal.timeout(20000)});}catch(e){throw Error("Finnhub Azure gateway request: "+e.message+" (network/CORS or timeout)");}
+ if(!r.ok){let detail="";try{const d=await r.json();if(typeof d.error==="string")detail=d.error.slice(0,240);}catch{}throw Error("Finnhub gateway HTTP "+r.status+(detail?" · "+detail:""));}
  const d=await r.json(),q=d.quotes?.find(x=>x.symbol===symbol);
  if(!q||!(q.price>0))throw Error(q?.error||"No valid fallback quote");return {...q,ok:true};
 }
