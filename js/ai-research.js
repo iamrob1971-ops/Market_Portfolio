@@ -88,7 +88,7 @@ function activeReady(){return !!current&&topics().includes(current)&&!pendingTop
 function requireActive(){if(activeReady())return true;$("aiStatus").textContent="Open the selected ticker or scope before saving or sending a question.";return false;}
 function requireWorking(){if(!requireActive())return false;if(current.pinned){$("aiStatus").textContent="Saved snapshot is read-only. Fork it to continue research.";return false;}return true;}
 const topics=()=>{if(!Array.isArray(state.aiThreads))state.aiThreads=[];return state.aiThreads};
-const normalize=x=>String(x||"").trim().toUpperCase().replace(/[^A-Z0-9.^-]/g,"").slice(0,24);
+const normalize=x=>{const s=String(x||"").trim().toUpperCase().replace(/[^A-Z0-9.^-]/g,"").slice(0,24);const m=s.match(/^(DOFG|ENH|ODL|VAR)\.(OL|XOSE)$/);return m?m[1]:s;};
 function create(scope,key,title,forkedFrom){const t={threadId:uuid(),topicType:scope,topicKey:key,title:title||key+" — General",ownerScope:"mine",createdAt:stamp(),updatedAt:stamp(),modelPreference:null,tierPreference:"local",lastUsedModel:null,archived:false,revision:1,syncState:"local",messages:[]};if(forkedFrom)t.forkedFrom=forkedFrom;topics().push(t);return t}
 const rowNoteTitle=key=>key+" — Row note";
 const isRowNote=t=>t.topicType==="security"&&t.title===rowNoteTitle(t.topicKey)&&t.archived===true;
