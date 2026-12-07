@@ -233,7 +233,7 @@ function holdingColumnOptions(){
  panel.innerHTML=holdingColumnDefs.map(([key,name])=>'<label><input type="checkbox" data-holding-column="'+esc(key)+'" '+(selected.has(key)?"checked":"")+' '+(["ticker","last"].includes(key)?"disabled":"")+'>'+esc(name)+'</label>').join("");
 }
 
-const holdingsSortColumns={Ticker:"ticker",Shares:"shares",Volume:"volume","Day Change":"dayPct","Market Value":"marketValue","Unrealized P&L":"pnl","Annual Div":"annualDiv","Div Yield":"divYield"};
+const holdingsSortColumns={Ticker:"ticker",Shares:"shares",Volume:"volume","Day Change":"dayPct","Position Day Change (USD)":"positionDay","Market Value":"marketValue","Unrealized P&L":"pnl","Annual Div":"annualDiv","Div Yield":"divYield"};
 function sortedHoldings(rows,income=new Map()){
  if(!holdingsSort.key)return rows;
  const get=(h)=>{switch(holdingsSort.key){
@@ -241,6 +241,7 @@ function sortedHoldings(rows,income=new Map()){
   case "shares":return Number(h.quantity);
   case "volume":return usableMarketQuote(h)?.totalVolume??null;
   case "dayPct":{const p=Number(holdingPrior(h));return p>0?(effectivePrice(h)-p)/p*100:null}
+  case "positionDay":{const prior=Number(holdingPrior(h)),price=effectivePrice(h),fx=fxFor(h);return prior>0&&price!=null&&fx!=null?toUSD(h,(price-prior)*h.quantity):null;}
   case "marketValue":return reportingHoldingValue(h);
   case "pnl":return estimatedProfit(h);
   case "annualDiv":return income.get(h.id)?.amount??null;
@@ -265,9 +266,8 @@ function holdingsTable(headers,rows){
   const indicator=active?(direction==="asc"?" ▲":" ▼"):" ⇅";
   const numericHeader=holdingColumnDefs.some(([column,title])=>title===heading&&holdingNumericColumns.has(column));
   const accessibility=active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'';
-  html=html.replace((numericHeader?'<th class="num">':"<th>")+esc(heading)+"</th>",'<th'+(numericHeader?' class="num"':'')+accessibility+'><button type="button" class="holdings-sort" data-holdings-sort="'+key+'" aria-label="Sort by '+heading+'">'+heading+indicator+'</button></th>');
+  html=html.replace((numericHeader?'<th class="num">':"<th>")+esc(heading)+"</th>",'<th'+(numericHeader?' class="num"':'')+accessibility+'><button type="button" class="holdings-sort" data-holdings-sort="'+key+'" aria-label="Sort by '+heading+'">'+(key==="positionDay"?"Position Day<br>Change (USD)":heading)+indicator+'</button></th>');
  }
- html=html.replace('<th class="num">Position Day Change (USD)</th>','<th class="num">Position Day<br>Change (USD)</th>');
  return html;
 }
 
