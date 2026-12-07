@@ -51,9 +51,10 @@
   if(reconciled.some(a=>a.residual>=.01))tbl(root,["Account","Unallocated reconciliation deficit","Classification"],reconciled.filter(a=>a.residual>=.01).map(a=>[a.name,usd(a.residual),"Unconfirmed liability / timing difference; not assumed margin"]));
   const stale=rr.filter(r=>r.rateAsOf&&Date.now()-Date.parse(r.rateAsOf)>7*86400000);if(stale.length)node(root,"p",stale.length+" projected position(s) use rate data older than seven days.").className="note";
   node(root,"h3","Monthly projected distributions · "+modeYear);
-  const body=tbl(root,["Month","Dividend / distributions","Money market","Total projected"],[]);
+  const body=tbl(root,["Month","Dividend / distributions","Money market","Total projected"],[]),chartMonths=[];
   for(let m=0;m<12;m++){
    const month=String(m+1).padStart(2,"0"),rows=rr.flatMap(r=>r.events.filter(e=>e.date.slice(5,7)===month).map(e=>({...e,r}))),tr=node(body,"tr"),td=node(tr,"td"),name=new Date(Date.UTC(modeYear,m,1)).toLocaleString("en-US",{month:"long",timeZone:"UTC"}),k=modeYear+"-"+month;
+   chartMonths.push({key:k,label:name+" "+modeYear,short:name.slice(0,3),total:sum(rows,x=>x.usd),rows});
    const btn=node(td,"button",(expanded.has(k)?"▾ ":"▸ ")+name);btn.type="button";btn.className="btn secondary";btn.setAttribute("aria-expanded",String(expanded.has(k)));
    node(tr,"td",usd(sum(rows.filter(x=>x.r.h.kind!=="money"),x=>x.usd)));node(tr,"td",usd(sum(rows.filter(x=>x.r.h.kind==="money"),x=>x.usd)));node(tr,"td",usd(sum(rows,x=>x.usd)));
    const detail=node(body,"tr");detail.hidden=!expanded.has(k);detail.style.display=detail.hidden?"none":"";const cell=node(detail,"td");cell.colSpan=4;
@@ -62,6 +63,7 @@
   }
   if(unplanned.length){const tr=node(body,"tr");node(tr,"td","Unscheduled annual estimate");node(tr,"td","—");node(tr,"td","—");node(tr,"td",usd(unplannedUSD));}
   const total=node(body,"tr");node(total,"td","Full year total");node(total,"td",usd(sum(rr.filter(r=>r.h.kind!=="money"),r=>r.annualUSD)));node(total,"td",usd(sum(rr.filter(r=>r.h.kind==="money"),r=>r.annualUSD)));node(total,"td",usd(annual));
+  window.marketMonthlyIncomeChart?.mount(root,{mode:"projected",table:body.closest(".tablewrap"),months:chartMonths,caption:"Scheduled gross projected distributions (USD), including money market. Click a month to see securities, shares and estimated payouts.",extra:"Scheduled total: "+usd(sum(chartMonths,m=>m.total))+" · Unscheduled annual estimate: "+usd(unplannedUSD)+" · Full-year estimate: "+usd(annual)+(missingFX.length?" · Missing FX excluded.":""),detail(parent,m){if(!m.rows.length){node(parent,"p","No scheduled distributions in this month.");return;}tbl(parent,["Security","Broker / account","Shares","Div/share","Expected USD","Payment date"],m.rows.map(x=>[x.r.ticker,broker(x.r.a)+" · "+x.r.a.name,String(Number(x.r.q.toFixed(6)))+(x.r.h.reportedQuantity!==undefined?" (adjusted)":""),native(x.perShare,x.r.payCurrency),usd(x.usd),x.date]));}});
   node(root,"h3","Projected income by security");
   tbl(root,["Security","Broker / account","Shares","Payments/year","Annual USD","Remaining "+yearNow(),"Rate source"],rr.sort((a,b)=>a.ticker.localeCompare(b.ticker)).map(r=>[r.ticker,broker(r.a)+" · "+r.a.name,String(Number(r.q.toFixed(6)))+(r.h.reportedQuantity!==undefined?" (adjusted)":""),r.frequency||"Unknown",usd(r.annualUSD)+(r.payCurrency!=="USD"?" ("+native(r.annualNative,r.payCurrency)+")":""),r.frequency?usd(r.annualUSD===null?null:sum(r.remainingEvents,e=>e.usd)):"Unknown",r.source+(r.rateAsOf?" · "+String(r.rateAsOf).slice(0,10):"")]));
   if(result.missing.length){const d=node(root,"details");node(d,"summary","Positions needing dividend data ("+result.missing.length+")");tbl(d,["Security","Account","Reason"],result.missing.map(r=>[r.h.symbol,r.a.name,r.reason]));}
