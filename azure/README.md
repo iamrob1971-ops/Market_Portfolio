@@ -55,3 +55,7 @@ The API deliberately does not accept arbitrary third-party URLs. Its symbol whit
 - No database, scheduled refresh, automation, quote caching, extended throttling, or retry queue.
 - Finnhub free-tier coverage, entitlements, CORS behavior and licensing are subject to the provider's current terms.
 - Gemini can still make analytical errors: monetary calculations belong in the local deterministic engine. The model output must not silently alter holdings or P&L.
+
+## Phase 4A — Tavily news search
+
+Set `TAVILY_API_KEY` as an Azure Function App environment variable or Key Vault reference. Retain Easy Auth, existing owner allowlist (`BROKERAGE_ALLOWED_OBJECT_ID`) and approved GitHub Pages CORS. Deploy the entire azure folder. GET `/api/intelligence/status` checks configuration without spending credits; POST `/api/intelligence/search` accepts only public query, range (day/week/month), depth (basic/advanced). Use Market Intelligence to test. No portfolio data is attached. Server cache: 30 minutes per instance; 30 attempted credits per UTC day per instance, not a hard account-wide quota. Set provider-side billing limits separately. No automatic requests or retries. News results are untrusted source text, not verified facts. Publication dates can be absent.
