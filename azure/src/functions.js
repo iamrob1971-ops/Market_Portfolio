@@ -212,3 +212,52 @@ app.http("metalPreviousClose",{
   const task=eodQueue.then(work);eodQueue=task.catch(()=>{});return await task;
  }catch(e){return json(e.status||502,{error:e.status?e.message:"EODHD request unavailable"})}
  }});
+
+
+// Phase 4A: authenticated, owner-only, manually initiated public news retrieval.
+const newsCache=new Map(),newsPending=new Map();let newsDay="",newsAttempts=0;
+const newsLimit=30,newsTTL=30*60000;
+function newsInput(b){
+ if(!b||typeof b.query!=="string"||!b.query.trim()||b.query.length>400||!["day","week","month"].includes(b.range)||!["basic","advanced"].includes(b.depth))throw Object.assign(Error("Supply a public query (1–400 characters), range day/week/month and depth basic/advanced."),{status:400});
+ return {query:b.query.trim().replace(/\s+/g," "),range:b.range,depth:b.depth};
+}
+function newsResults(data){
+ if(!Array.isArray(data?.results))throw Error("Invalid Tavily response");
+ const seen=new Set(),out=[];
+ for(const r of data.results){
+  let u;try{u=new URL(r.url);if(!["http:","https:"].includes(u.protocol)||u.username||u.password)continue;}catch{continue;}
+  u.hash="";for(const k of [...u.searchParams.keys()])if(/^utm_/i.test(k)||["fbclid","gclid"].includes(k))u.searchParams.delete(k);
+  const url=u.href;if(seen.has(url)||typeof r.title!=="string"||!r.title.trim())continue;seen.add(url);
+  const published=Date.parse(r.published_date);
+  out.push({title:r.title.slice(0,500),url,domain:u.hostname,content:typeof r.content==="string"?r.content.slice(0,4000):"",score:typeof r.score==="number"&&Number.isFinite(r.score)?r.score:null,publishedAt:Number.isFinite(published)?new Date(published).toISOString():null});
+  if(out.length>=10)break;
+ }
+ return out;
+}
+function newsBudget(){const day=new Date().toISOString().slice(0,10);if(day!==newsDay){newsDay=day;newsAttempts=0;}return {day,attemptedCredits:newsAttempts,limit:newsLimit,scope:"per Azure process, not account-wide"};}
+app.http("intelligenceStatus",{methods:["GET"],authLevel:"anonymous",route:"intelligence/status",handler:async(req)=>{
+ try{requireResearchOwner(req);return json(200,{configured:!!process.env.TAVILY_API_KEY,provider:"Tavily",budget:newsBudget(),cacheMinutes:30});}catch(e){return json(e.status||502,{error:e.status?e.message:"Intelligence status unavailable"});}
+}});
+app.http("intelligenceSearch",{methods:["POST"],authLevel:"anonymous",route:"intelligence/search",handler:async(req,ctx)=>{
+ try{
+  requireResearchOwner(req);
+  if(req.headers.get("origin")!=="https://iamrob1971-ops.github.io")return json(403,{error:"Open Market Portfolio on its approved origin."});
+  const key=process.env.TAVILY_API_KEY;if(!key)return json(503,{error:"TAVILY_API_KEY not configured"});
+  let body;try{body=await req.json();}catch{return json(400,{error:"Invalid JSON request"});}
+  const q=newsInput(body),cost=q.depth==="advanced"?2:1,cacheKey=JSON.stringify(q),now=Date.now();
+  for(const [k,v] of newsCache)if(now-v.time>=newsTTL)newsCache.delete(k);
+  const old=newsCache.get(cacheKey);if(old)return json(200,{...old.data,cacheHit:true,creditsThisRequest:0,budget:newsBudget()});
+  if(newsPending.has(cacheKey))return json(200,{...await newsPending.get(cacheKey),cacheHit:true,creditsThisRequest:0,budget:newsBudget()});
+  newsBudget();if(newsAttempts+cost>newsLimit)return json(429,{error:"Local daily news search allowance reached. Cached searches remain available.",budget:newsBudget()});
+  if(newsPending.size>=3)return json(429,{error:"Too many active searches; retry after they finish."});
+  newsAttempts+=cost;
+  const task=(async()=>{
+   const r=await fetch("https://api.tavily.com/search",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},redirect:"error",signal:AbortSignal.timeout(25000),body:JSON.stringify({query:q.query,topic:"news",time_range:q.range,search_depth:q.depth,max_results:10,auto_parameters:false,include_answer:false,include_raw_content:false,include_images:false,include_published_date:true,include_usage:true})});
+   if(!r.ok)throw Object.assign(Error("Tavily HTTP "+r.status+(r.status===401?": check API key":[429,432,433].includes(r.status)?": check quota or rate limit":"")), {status:[429,432,433].includes(r.status)?429:502,safe:true});
+   const data=await r.json(),result={provider:"Tavily",query:q.query,range:q.range,depth:q.depth,retrievedAt:new Date().toISOString(),results:newsResults(data),creditsThisRequest:Number.isFinite(data.usage?.credits)?data.usage.credits:cost,creditsEstimated:!Number.isFinite(data.usage?.credits)};
+   if(newsCache.size>=100)newsCache.delete(newsCache.keys().next().value);newsCache.set(cacheKey,{time:Date.now(),data:result});return result;
+  })();
+  newsPending.set(cacheKey,task);
+  try{return json(200,{...await task,cacheHit:false,budget:newsBudget()});}finally{newsPending.delete(cacheKey);}
+ }catch(e){ctx.error("Intelligence search failed",e.status||502);return json(e.status||502,{error:e.status===400||e.status===401||e.status===403||e.status===503||e.safe?e.message:"Tavily search unavailable; check gateway or provider."});}
+}});
