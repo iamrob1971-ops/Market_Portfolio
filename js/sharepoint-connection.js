@@ -92,7 +92,7 @@ window.MarketSharePoint={
    const key=cols.get("ConfigKey");if(!key.required||!key.enforceUniqueValues)throw Error("ConfigKey must be required and enforce unique values.");
    if(cols.get("ConfigData").text.appendChangesToExistingText===true||cols.get("ConfigData").text.textType&&cols.get("ConfigData").text.textType!=="plain")throw Error("ConfigData must be plain text without append changes.");
    async function write(url,method,body,etag){const headers={Authorization:"Bearer "+access,"Content-Type":"application/json"};if(etag)headers["If-Match"]=etag;const res=await fetch(url,{method,headers,body:JSON.stringify(body)});if(!res.ok)throw Error(res.status===412?"Configuration changed in SharePoint; re-read before editing again.":"Configuration write failed (HTTP "+res.status+").");return res.status===204?null:res.json();}
-   return await work({read:()=>pages(path+"/items?$expand=fields&$top=200",access),insert:fields=>write(path+"/items","POST",{fields}),patch:(id,etag,fields)=>{if(!etag||etag==="*")throw Error("Missing configuration version; refusing overwrite.");return write(path+"/items/"+encodeURIComponent(id)+"/fields","PATCH",fields,etag);}});
+   return await work({dividendMetadata:["Ticker","Exchange","Currency"].every(k=>cols.has(k)&&typeMatches(cols.get(k),"text")),read:()=>pages(path+"/items?$expand=fields&$top=200",access),insert:fields=>write(path+"/items","POST",{fields}),patch:(id,etag,fields)=>{if(!etag||etag==="*")throw Error("Missing configuration version; refusing overwrite.");return write(path+"/items/"+encodeURIComponent(id)+"/fields","PATCH",fields,etag);}});
   }finally{busy=false;controls()}
  },
  // Independent news adapter; preserve existing research and ledger contracts.
