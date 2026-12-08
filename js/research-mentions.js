@@ -16,7 +16,7 @@ function stage(source,values,revision=null){
  source=norm(source);if(!valid(source))throw Error("Invalid source ticker.");
  const next=list(source,values),previous=records()[source],old=pending()[source];
  if(equal(next,previous||[]))return ()=>{};
- records()[source]=next;pending()[source]={values:next,base:old?old.base:(remote.get(source)?.values??previous??null),revision};
+ records()[source]=next;pending()[source]={values:next,base:old?old.base:(remote.get(source)?.values??previous??null),revision:revision||old?.revision||null};
  return ()=>{if(previous===undefined)delete records()[source];else records()[source]=previous;if(old===undefined)delete pending()[source];else pending()[source]=old;};
 }
 function decode(items){
@@ -45,15 +45,16 @@ function sync(){
  remote=decode(await api.read());
  for(const [s,r] of remote)if(!pending()[s])records()[s]=r.values;
  for(const [s,p] of Object.entries(pending()))if(eligible(s,p)&&remote.has(s)&&equal(remote.get(s).values,p.values))delete pending()[s];
+ for(const s of Object.keys(records()))if(!pending()[s]&&!remote.has(s))delete records()[s];
  });
  await save();attempt=0;feedback=Object.keys(pending()).length?"Mention changes pending ("+Object.keys(pending()).length+")"+(conflicts.size?" · conflict: review choices below":" · waiting for note or cloud confirmation"):"Mentions synchronized";
  }catch(e){feedback="Mentions retained locally · "+e.message;if(attempt<5&&window.MarketSharePoint?.isConnected()){retry=setTimeout(()=>{retry=null;void sync();},Math.min(2000*2**attempt++,30000));}}
  finally{running=null;notify();}
  })();return running;
 }
-async function change(s,values,revision){const undo=stage(s,values,revision);try{await save();notify();void sync();}catch(e){undo();throw e;}}
+async function change(s,values,revision){if(running)await running;const undo=stage(s,values,revision);try{await save();notify();void sync();}catch(e){undo();throw e;}}
 function candidates(){return [...new Set([...(state.holdings||[]).map(h=>norm(h.symbol)),...(state.focusGroups||[]).flatMap(g=>(g.symbols||[]).map(norm)),...(state.aiThreads||[]).filter(t=>t.topicType==="security").map(t=>norm(t.topicKey))])].filter(valid).sort();}
-function detected(s,content){const tokens=new Set(String(content).match(/[A-Z0-9][A-Z0-9.^-]{0,23}/g)||[]);const ambiguous=new Set(["A","I","IT","ON","ALL","AI","CAT","ARE","FOR","NOW","SO","OR","AT","BE","BY","LOW","HIGH","USD","NOK","ETF","NAV","CEO","EPS","PE","US"]);return list(s,[...candidates(),...out(s)].filter(t=>tokens.has(t)&&(!ambiguous.has(t)||out(s).includes(t))));}
+function detected(s,content){const tokens=new Set((String(content).match(/[A-Z0-9][A-Z0-9.^-]{0,23}/g)||[]).map(t=>norm(t.replace(/[.-]+$/,""))));const ambiguous=new Set(["A","I","IT","ON","ALL","AI","CAT","ARE","FOR","NOW","SO","OR","AT","BE","BY","LOW","HIGH","USD","NOK","ETF","NAV","CEO","EPS","PE","US"]);return list(s,[...candidates(),...out(s)].filter(t=>tokens.has(t)&&(!ambiguous.has(t)||out(s).includes(t))));}
 function review(s,content,mode){
  const old=out(s),found=detected(s,content),missing=old.filter(t=>!found.includes(t)),added=found.filter(t=>!old.includes(t));
  if(!added.length&&!missing.length)return Promise.resolve(old);
@@ -66,10 +67,10 @@ function review(s,content,mode){
  });
 }
 function mount(host,s,{navigate,hasNote,back}){
- const draw=()=>{host.replaceChildren();const row=(label,values,editable)=>{const r=document.createElement("div");r.className="ai-actions";const caption=document.createElement("small");caption.textContent=label;r.append(caption);for(const t of values){const b=document.createElement("button");b.type="button";b.className="btn secondary mention-pill";b.textContent=t;b.title="Open "+t+" permanent ticker note";b.onclick=()=>navigate(t);r.append(b);if(editable&&hasNote()){const x=document.createElement("button");x.type="button";x.textContent="×";x.title="Remove "+s+" → "+t+" mention only";x.onclick=async()=>{if(!confirm("Remove this outgoing mention? Original research is preserved."))return;try{await change(s,out(s).filter(v=>v!==t));}catch(e){alert(e.message);}};r.append(x);}}host.append(r);return r;};
+ const draw=()=>{host.replaceChildren();const row=(label,values,editable)=>{const r=document.createElement("div");r.className="ai-actions";const caption=document.createElement("small");caption.textContent=label;r.append(caption);for(const t of values){const b=document.createElement("button");b.type="button";b.className="btn secondary mention-pill";b.textContent=t;b.title="Open "+t+" permanent ticker note";b.onclick=()=>navigate(t);r.append(b);if(editable&&hasNote()){const x=document.createElement("button");x.type="button";x.textContent="×";x.title="Remove "+s+" → "+t+" mention only";x.onclick=async()=>{if(!confirm("Remove this outgoing mention? Original research is preserved."))return;try{await change(s,out(s).filter(v=>v!==t),window.marketMentionCurrentRevision?.(s));}catch(e){alert(e.message);}};r.append(x);}}host.append(r);return r;};
  if(back){const b=document.createElement("button");b.type="button";b.className="btn secondary";b.textContent="← Back to "+back;b.onclick=()=>navigate(back,true);host.append(b);}
  row("Mentioned in:",incoming(s),false);const r=row("Mentions:",out(s),true);
- if(hasNote()){const input=document.createElement("input");input.placeholder="Ticker";input.maxLength=24;input.setAttribute("aria-label","Ticker to mention");input.style.width="100px";const add=document.createElement("button");add.type="button";add.className="btn secondary";add.textContent="+ Add mention";add.title="Link another ticker to this saved note without copying research.";add.onclick=async()=>{const t=norm(input.value);if(!valid(t)||t===s||out(s).includes(t))return alert("Enter a different, valid ticker not already linked.");try{await change(s,[...out(s),t]);}catch(e){alert(e.message);}};r.append(input,add);}
+ if(hasNote()){const input=document.createElement("input");input.placeholder="Ticker";input.maxLength=24;input.setAttribute("aria-label","Ticker to mention");input.style.width="100px";const add=document.createElement("button");add.type="button";add.className="btn secondary";add.textContent="+ Add mention";add.title="Link another ticker to this saved note without copying research.";add.onclick=async()=>{const t=norm(input.value);if(!valid(t)||t===s||out(s).includes(t)||out(s).length>=50)return alert("Enter a different, valid ticker not already linked.");try{await change(s,[...out(s),t],window.marketMentionCurrentRevision?.(s));}catch(e){alert(e.message);}};r.append(input,add);}
  const p=document.createElement("small");p.textContent=feedback;host.append(p);
  if(conflicts.has(s)){for(const keep of [true,false]){const b=document.createElement("button");b.type="button";b.textContent=keep?"Keep local mentions":"Use SharePoint mentions";b.onclick=async()=>{if(!confirm("Resolve this mention conflict?"))return;const p=pending()[s],r=remote.get(s);if(!p)return;if(keep)p.base=r?.values??null;else{records()[s]=r?.values||[];delete pending()[s];}await save();void sync();};host.append(b);}}
  };draw();window.addEventListener("market-research-mentions",draw);return ()=>window.removeEventListener("market-research-mentions",draw);
