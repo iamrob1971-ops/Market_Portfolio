@@ -95,6 +95,31 @@ window.MarketSharePoint={
    return await work({read:()=>pages(path+"/items?$expand=fields&$top=200",access),insert:fields=>write(path+"/items","POST",{fields}),patch:(id,etag,fields)=>{if(!etag||etag==="*")throw Error("Missing configuration version; refusing overwrite.");return write(path+"/items/"+encodeURIComponent(id)+"/fields","PATCH",fields,etag);}});
   }finally{busy=false;controls()}
  },
+ // Independent news adapter; preserve existing research and ledger contracts.
+ async news(work){
+  if(restoring)throw Error("Restoring Microsoft session; try again shortly.");if(!account)throw Error("Connect to Microsoft first.");if(busy)throw Error("Another SharePoint operation is running; no new sign-in is needed.");
+  busy=true;controls();
+  try{
+   const selected=account.homeAccountId,access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access),guid="2dc959cb-4cd0-4964-a876-1331decbd612",path=BASE+"/sites/"+encodeURIComponent(site.id)+"/lists/"+guid;
+   const list=await get(path+"?$select=id,name,displayName",access);
+   if(list.id.toLowerCase()!==guid||![list.name,list.displayName].includes("Market_News_Articles"))throw Error("Unexpected news list identity.");
+   const expected={Title:"text",ArticleId:"text",ArticleURL:"text:multi",SourceDomain:"text",PublishedAt:"dateTime",FirstRetrievedAt:"dateTime",LastRetrievedAt:"dateTime",ArticleExcerpt:"text:multi",SecuritiesJSON:"text:multi",IsPinned:"boolean",PinnedAt:"dateTime",UnpinnedAt:"dateTime",UserNotes:"text:multi",Revision:"number",SchemaVersion:"number"};
+   const cols=new Map((await pages(path+"/columns",access)).map(c=>[c.name,c]));
+   for(const [k,t] of Object.entries(expected)){const c=cols.get(k);if(!c||!typeMatches(c,t))throw Error("Market_News_Articles: invalid column "+k);if(t==="text:multi"&&(c.text.appendChangesToExistingText===true||(c.text.textType&&c.text.textType!=="plain")))throw Error(k+" must be plain text without append changes.");}
+   if(!cols.get("ArticleId").enforceUniqueValues||!cols.get("ArticleId").indexed)throw Error("ArticleId must be unique and indexed.");
+   const item=id=>{if(!/^\d+$/.test(String(id)))throw Error("Invalid news item identity.");return path+"/items/"+encodeURIComponent(id);};
+   async function write(url,method,fields,etag){
+    if(account?.homeAccountId!==selected)throw Error("Microsoft account changed.");
+    if(method!=="POST"&&(!etag||etag==="*"))throw Error("Missing news ETag; refusing write.");
+    if(fields)for(const k of Object.keys(fields))if(!Object.hasOwn(expected,k))throw Error("Unexpected news field "+k);
+    const headers={Authorization:"Bearer "+access,"Content-Type":"application/json"};if(etag)headers["If-Match"]=etag;
+    const res=await fetch(url,{method,headers,...(fields?{body:JSON.stringify(method==="POST"?{fields}:fields)}:{})});
+    if(!res.ok)throw Error(res.status===412?"News changed on another device; refresh before retrying.":"News write HTTP "+res.status+". Recheck before retry.");
+    return res.status===204?null:res.json();
+   }
+   return await work({read:()=>pages(path+"/items?$expand=fields&$top=200",access),readItem:id=>get(item(id)+"?$expand=fields",access),insert:f=>write(path+"/items","POST",f),patch:(id,etag,f)=>write(item(id)+"/fields","PATCH",f,etag),remove:(id,etag)=>write(item(id),"DELETE",null,etag)});
+  }finally{busy=false;controls()}
+ },
  // Dedicated ledger discovery; does not alter existing list schemas.
  async transactions(work){
   if(restoring)throw Error("Restoring Microsoft session; try again shortly.");if(!account)throw Error("Connect to Microsoft first.");if(busy)throw Error("Another SharePoint operation is running; no new sign-in is needed.");
