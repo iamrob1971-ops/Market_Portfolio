@@ -147,7 +147,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
  <div class="card dashboard-holdings-card">
   <div class="dashboard-holdings-heading">
    <div><h2>Holdings</h2><small>Same saved columns as your Holdings view · per-ticker ↻ refresh</small></div>
-   <div class="dashboard-holdings-tools"><label class="sr-only" for="dashboardHoldingsSearch">Search holdings</label><input type="search" id="dashboardHoldingsSearch" placeholder="Search ticker or account…" autocomplete="off"><button type="button" class="btn secondary" id="dashboardHoldingsColumns">⚙ Columns</button><button type="button" class="btn secondary" id="dashboardHoldingsFull">Full holdings</button></div>
+   <div class="dashboard-holdings-tools"><label class="sr-only" for="dashboardHoldingsSearch">Search holdings</label><input type="search" id="dashboardHoldingsSearch" placeholder="Ticker(s) or account…" title="Search a ticker or account; separate multiple exact tickers with commas or semicolons, e.g. RIG, CAT; NVDA." autocomplete="off"><button type="button" class="btn secondary" id="dashboardHoldingsColumns">⚙ Columns</button><button type="button" class="btn secondary" id="dashboardHoldingsFull">Full holdings</button></div>
   </div>
   <div class="dashboard-holdings-filters"><div id="dashboardBrokerPills" role="group" aria-label="Filter holdings by brokerage"></div><div class="dashboard-account-block"><label class="dashboard-account-filter">Account <select id="dashboardAccountFilter" aria-label="Filter dashboard holdings by account"></select></label><div id="dashboardAccountSummary" aria-label="Selected account income and cash" hidden></div></div></div><div id="dashboardHoldingsSummary" class="holdings-summary-ribbon" aria-label="Filtered holdings totals"></div><div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
   <div class="dashboard-holdings-footer"><span id="dashboardHoldingsCount" class="muted"></span><button id="dashboardHoldingsMore" class="btn secondary" type="button">Show more</button></div>
@@ -517,6 +517,10 @@ function renderDashboardFilters(){
  window.marketResearchScopeChanged?.();
 }
 
+// Single-term search remains compatible with account and row text; multi-term input matches ticker identities only.
+function dashboardTickerTerms(query){return [...new Set(String(query||"").toUpperCase().split(/[,;]/).map(t=>t.trim()).filter(Boolean))];}
+function dashboardTickerMatch(h,terms){const symbol=String(h?.symbol||"").trim().toUpperCase(),alias=String(h?holdingQuoteKey(h)||"":"").toUpperCase();return terms.some(t=>t===symbol||t===alias||(h?.currency==="NOK"&&t===symbol.replace(/\.(XOSE|OL)$/,"")));}
+function dashboardSingleQuantity(rows){if(!rows.length)return null;const identity=h=>[holdingQuoteKey(h)||String(h.symbol||"").trim().toUpperCase(),String(h.currency||"USD").toUpperCase(),h.kind==="money"?"money":"security"].join("|");if(new Set(rows.map(identity)).size!==1||rows.some(h=>!String(h.symbol||"").trim()||h.quantity==null||h.quantity===""||!Number.isFinite(Number(h.quantity))))return null;return {ticker:String(rows[0].symbol).toUpperCase(),quantity:rows.reduce((n,h)=>n+Number(h.quantity),0)};}
 function renderDashboardHoldings(){
  const host=$("dashboardHoldingsTable"),counter=$("dashboardHoldingsCount"),more=$("dashboardHoldingsMore");
  if(!host)return;
@@ -525,11 +529,13 @@ function renderDashboardHoldings(){
  const selected=$("dashboardAccountFilter").value,eligible=new Set(accounts().filter(a=>(!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker)&&(!selected||a.id===selected)).map(a=>a.id));
  host.innerHTML=renderHoldingTable(holdings().filter(h=>eligible.has(h.accountId)));
  const query=($("dashboardHoldingsSearch")?.value||"").trim().toLowerCase();
- const rows=[...host.querySelectorAll("tbody tr")],matches=rows.filter(r=>r.textContent.toLowerCase().includes(query));
+ const rows=[...host.querySelectorAll("tbody tr")],terms=dashboardTickerTerms(query),multi=/[,;]/.test(query),byId=new Map(holdings().map(h=>[h.id,h]));
+ const matches=rows.filter(r=>{const h=byId.get(r.dataset.holdingId);return multi?(!terms.length||dashboardTickerMatch(h,terms)):dashboardTickerMatch(h,terms)||r.textContent.toLowerCase().includes(query);});
  const cap=dashboardHoldingsExpanded?Infinity:12;let shown=0;
  rows.forEach(row=>{const keep=matches.includes(row)&&shown<cap;row.hidden=!keep;if(keep)shown++});
  const visibleIds=new Set(matches.map(r=>r.dataset.holdingId));
  const matchedHoldings=holdings().filter(h=>visibleIds.has(h.id));
+ const shareTotal=query&&terms.length?dashboardSingleQuantity(matchedHoldings):null;
  const dayEligible=matchedHoldings.filter(h=>h.kind!=="money"&&Number(h.quantity)>0);
  const dayRows=dayEligible.filter(h=>Number(holdingPrior(h))>0&&effectivePrice(h)!=null&&fxFor(h)!=null);
  const totalDay=dayRows.reduce((sum,h)=>sum+(effectivePrice(h)-Number(holdingPrior(h)))*Number(h.quantity)*fxFor(h),0);
@@ -541,7 +547,7 @@ function renderDashboardHoldings(){
  const dayPartial=dayRows.length<dayEligible.length, valuePartial=matchedHoldings.some(h=>estimatedValue(h)==null),pnlPartial=pnlHoldings.length<matchedHoldings.length;
  const signedMoney=n=>(n>0?"+":"")+money(n);
  const changePct=dayBase>0?(totalDay>0?"+":"")+pct(totalDay/dayBase*100):"—";
- const content={account:"TOTAL",ticker:"TOTAL",change:changePct+(dayBase>0&&dayPartial?" (partial)":""),positionDay:dayRows.length?signedMoney(totalDay)+(dayPartial?" (partial)":""):"—",value:matchedHoldings.length?money(totalValue)+(valuePartial?" (partial)":""):"—",pnl:pnlHoldings.length?signedMoney(totalPnl)+(pnlPartial?" (partial)":""):"—"};
+ const content={account:"TOTAL",ticker:"TOTAL",shares:shareTotal?num(shareTotal.quantity):"",change:changePct+(dayBase>0&&dayPartial?" (partial)":""),positionDay:dayRows.length?signedMoney(totalDay)+(dayPartial?" (partial)":""):"—",value:matchedHoldings.length?money(totalValue)+(valuePartial?" (partial)":""):"—",pnl:pnlHoldings.length?signedMoney(totalPnl)+(pnlPartial?" (partial)":""):"—"};
  const signs={change:dayBase>0?totalDay:null,positionDay:dayRows.length?totalDay:null,pnl:pnlHoldings.length?totalPnl:null};
  const tone=k=>signs[k]==null?"":signs[k]>0?"positive":signs[k]<0?"negative":"";
  const hidden=!!state.dashboardPrivacyHidden;
@@ -552,17 +558,18 @@ function renderDashboardHoldings(){
   ribbon.replaceChildren();ribbon.hidden=!matches.length;
   if(matches.length){
    const cap=document.createElement("span");cap.className="summary-caption";cap.textContent="FILTERED TOTALS · "+matches.length+" holdings"+(matchedHoldings.some(foreignHolding)?" · USD equivalents":"");ribbon.append(cap);
-   for(const [key,label] of [["change","Day change"],["positionDay","Position day change (USD)"],["value","Market value"],["pnl","Unrealized P&L"]]){
+   for(const [key,label] of [...(shareTotal?[["shares",shareTotal.ticker+" total shares"]]:[]),["change","Day change"],["positionDay","Position day change (USD)"],["value","Market value"],["pnl","Unrealized P&L"]]){
     const item=document.createElement("span");item.className="summary-item";
     if(key==="change"||key==="positionDay")item.title=dayTitle;
     if(key==="value")item.title="Sum of displayed positions, with estimated Fidelity cash reconciliation adjustments. Not net account equity; excludes separate cash and residual liabilities.";
+    if(key==="shares")item.title="Sum of recorded quantities for this single security across all matching accounts, including rows beyond the display limit.";
     const name=document.createElement("span");name.className="summary-label";name.textContent=label;
     const val=document.createElement("strong");val.className=tone(key);val.textContent=display(key);
     item.append(name,val);ribbon.append(item);
    }
   }
  }
- const tableEl=host.querySelector("table");if(tableEl&&matches.length){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=["change","positionDay","value","pnl"].includes(key)?display(key):content[key]||"";tdEl.className=(holdingNumericColumns.has(key)?"num ":"")+tone(key);if(key==="change"||key==="positionDay")tdEl.title=dayTitle;tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
+ const tableEl=host.querySelector("table");if(tableEl&&matches.length){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=key==="shares"?(shareTotal?display(key):""):["change","positionDay","value","pnl"].includes(key)?display(key):content[key]||"";if(key==="shares"&&shareTotal)tdEl.title="Total recorded shares across all matching positions.";tdEl.className=(holdingNumericColumns.has(key)?"num ":"")+tone(key);if(key==="change"||key==="positionDay")tdEl.title=dayTitle;tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
  if(counter)counter.textContent=matches.length+" matching holdings"+(!dashboardHoldingsExpanded&&matches.length>12?" · showing first 12":"");
  if(more){more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length}
 }
