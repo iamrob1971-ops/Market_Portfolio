@@ -79,6 +79,9 @@ document.body.append(rail);
 $("aiResponseSlot").append($("aiExternalIntake"),$("aiDividendSlot"));
 /* Preserve existing controls and handlers; reorganize only their presentation. */
 const workspace=(()=>{
+ // Retain references while controls are temporarily detached during layout assembly.
+ const controls=new Map([...rail.querySelectorAll("[id]")].map(node=>[node.id,node]));
+ const $=id=>controls.get(id)||document.getElementById(id);
  const body=rail.querySelector(".ai-body"),main=rail.querySelector(".ai-session-main"),history=rail.querySelector(".ai-session-sidebar");
  const make=(tag,cls)=>{const e=document.createElement(tag);if(cls)e.className=cls;return e;};
  const context=make("div","ai-work-context"),scopeRow=make("div","ai-work-scope"),tabs=make("div","ai-work-tabs"),research=make("section","ai-work-page"),intake=make("section","ai-work-page"),historyPage=make("section","ai-work-page"),pages={research,intake,history:historyPage},buttons={};
