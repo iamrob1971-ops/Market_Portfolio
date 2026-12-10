@@ -6,7 +6,7 @@ const dateFmt=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:
 function dateKey(v=new Date()){const d=new Date(v);if(!Number.isFinite(+d))return null;const p=Object.fromEntries(dateFmt.formatToParts(d).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day}
 function shift(k,n){const d=new Date(k+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
 const weekday=k=>new Date(k+"T12:00:00Z").getUTCDay();
-function weekKey(k){return k?shift(k,(5-weekday(k)+7)%7):null}
+function weekKey(k){return k?shift(monday(k),4):null}
 function monday(k){return shift(k,-((weekday(k)+6)%7))}
 function nth(y,m,d,n){const k=y+"-"+String(m).padStart(2,"0")+"-01";return shift(k,(d-weekday(k)+7)%7+7*(n-1))}
 function last(y,m,d){const k=new Date(Date.UTC(y,m,0,12)).toISOString().slice(0,10);return shift(k,-((weekday(k)-d+7)%7))}
@@ -37,14 +37,13 @@ function renderTrend(){
  const host=$("dashboardCheckpointTrend");if(!host)return;
  if(state.dashboardPrivacyHidden){host.innerHTML='<span class="trend-caption">Checkpoint values hidden · ****</span>';return}
  const today=dateKey(),rows=(state.snapshots||[]).filter(s=>s.filter===filter),p=periodData(rows,mode,today),points=p.points,first=points[0],lastPoint=points.at(-1),base=p.baseline||first;
- const pending=(state.checkpointPending||[]).length,cloud=filter==="mine"?(notice|| (pending?pending+" checkpoint(s) pending SharePoint":"Checkpoint history · SharePoint when connected")):"Other owner scopes are local only";
+ const pending=(state.checkpointPending||[]).length,cloud=filter==="mine"?((notice||"Checkpoint history · SharePoint when connected")+(pending?" · "+pending+" pending":"")):"Other owner scopes are local only";
  const latest=rows.filter(eligible).sort((a,b)=>ts(a)-ts(b)).at(-1);
  let html='<div class="row" style="gap:5px;flex-wrap:wrap"><strong style="font-size:12px">Last reported trend</strong>'+[["week","This week"],["month","This month"],["5","5 trading days"],["30","30 days"],["all","History"]].map(([k,n])=>'<button type="button" class="btn secondary" style="padding:3px 7px;font-size:10px" data-cp-period="'+k+'" aria-pressed="'+(mode===k)+'" '+(mode===k?'style-unused=""':'')+'>'+E(n)+'</button>').join("")+'</div>';
  if(p.start)html+='<div class="trend-caption">'+E(p.start+" – "+p.end+(mode==="week"?" · week ending Friday":""))+'</div>';
  if(latest)html+='<div class="trend-caption">Latest saved: '+E(M(val(latest))+" · "+fmtDate(latest))+'</div>';
  if(!first){host.innerHTML=html+'<div class="trend-caption">No recorded observations in this period. Refresh All to record today.</div><div class="trend-caption">'+E(cloud)+'</div>';return}
- const selected=points.find(s=>s.id===selectedId)||lastPoint;
- const chartPoints=p.baseline?[p.baseline,...points]:points,values=chartPoints.map(s=>Number(val(s))),min=Math.min(...values),max=Math.max(...values),span=max-min;
+ const chartPoints=p.baseline?[p.baseline,...points]:points,selected=chartPoints.find(s=>s.id===selectedId)||lastPoint,values=chartPoints.map(s=>Number(val(s))),min=Math.min(...values),max=Math.max(...values),span=max-min;
  const dateOrdinal=k=>Date.parse(k+"T12:00:00Z")/86400000;
  const xStart=p.start?dateOrdinal(p.baseline?dateKey(p.baseline.capturedAt||p.baseline.date):p.start):0;
  const xEnd=p.start?dateOrdinal(p.end):Math.max(1,chartPoints.length-1);
@@ -61,7 +60,7 @@ function renderTrend(){
  for(const b of host.querySelectorAll("[data-cp-point]")){const s=chartPoints.find(x=>x.id===b.dataset.cpPoint);if(!s)continue;const show=()=>{selectedId=s.id;detail(s,chartPoints)};b.addEventListener("mouseenter",show);b.addEventListener("focus",show);b.addEventListener("click",show);b.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();show()}})}
 }
 document.addEventListener("click",e=>{const b=e.target.closest?.("[data-cp-period]");if(b&&b.dataset.cpPeriod!==mode){mode=b.dataset.cpPeriod;selectedId=null;renderTrend()}});
-function refreshTrend(){if(!db||!window.marketPortfolioLocalReady)return;renderDashboardCheckpointTrend()}
+function refreshTrend(){if(!db||!window.marketPortfolioLocalReady)return;const status=$("cpSyncStatus");if(status)status.textContent=(notice||"Checkpoint sync ready.")+" Pending: "+(state.checkpointPending||[]).length;if(dashboardBroker||$("dashboardAccountFilter")?.value)return;renderDashboardCheckpointTrend()}
 function mark(s){if(s.filter!=="mine")return;state.checkpointPending=[...new Set([...(state.checkpointPending||[]),s.id])]}
 function startRefresh(){return {scope:filter,original:state,started:Date.now(),accounts:accounts().filter(a=>["snaptrade","schwab"].includes(a.connected?.provider)).map(a=>({id:a.id,syncedAt:a.connected.syncedAt}))}}
 async function finishRefresh(ctx){
@@ -87,7 +86,7 @@ async function sync(){
  try{await MarketSharePoint.run(async api=>{
   const remote=await api.read(C),map=new Map();for(const row of remote){const f=row.fields||{};if(typeof f.CheckpointId!=="string")continue;if(map.has(f.CheckpointId))throw Error("Duplicate checkpoint ID in SharePoint");map.set(f.CheckpointId,f)}
   if(state!==original)throw Error("Local data restored during checkpoint sync");
-  const known=new Set(state.syncedCheckpointIds||[]),pending=new Set(state.checkpointPending||[]),conflicts=[];
+  const known=new Set(state.syncedCheckpointIds||[]),initialKnown=new Set(known),pending=new Set(state.checkpointPending||[]),initialPending=new Set(pending),conflicts=[];
   // Manual removals remain local; never re-upload a known remote deletion.
   for(const id of pending){
    const s=state.snapshots.find(x=>x.id===id&&x.filter==="mine");if(!s){pending.delete(id);continue}
@@ -99,14 +98,14 @@ async function sync(){
   }
   // Merge missing cloud summaries; no existing local or remote record overwritten.
   let retrieved=0;
-  for(const [id,f] of map){const s=fromCloud(f);if(!s)continue;known.add(id);if(!state.snapshots.some(x=>x.id===id)){state.snapshots.push(s);retrieved++}}
-  state.syncedCheckpointIds=[...known];state.checkpointPending=(state.checkpointPending||[]).filter(id=>!known.has(id)||pending.has(id)).filter(id=>pending.has(id)||!map.has(id));
-  // Preserve new pending work added while awaiting network; resolved IDs explicitly removed.
-  for(const id of [...state.checkpointPending])if(!pending.has(id)&&map.has(id))state.checkpointPending=state.checkpointPending.filter(x=>x!==id);
-  state.checkpointPending=[...new Set(state.checkpointPending.filter(id=>state.snapshots.some(x=>x.id===id)))];
+  for(const [id,f] of map){const s=fromCloud(f);if(!s)continue;known.add(id);if(!initialKnown.has(id)&&!state.snapshots.some(x=>x.id===id)){state.snapshots.push(s);retrieved++}}
+  state.syncedCheckpointIds=[...known];
+  state.checkpointPending=[...new Set((state.checkpointPending||[]).filter(id=>(!initialPending.has(id)||pending.has(id))&&state.snapshots.some(x=>x.id===id)))];
   await save();notice=conflicts.length?"Checkpoint sync: "+conflicts.length+" conflict(s); local and cloud retained. Review manual sync.": "SharePoint checkpoint sync complete"+(retrieved?" · "+retrieved+" retrieved":"")+".";
  })}catch(e){notice="Checkpoint sync pending: "+e.message}finally{syncRunning=false;refreshTrend();if(syncAgain){syncAgain=false;void sync()}}
 }
+const syncPanel=document.createElement("div");syncPanel.className="card";syncPanel.innerHTML='<h2>Automatic checkpoint synchronization</h2><p class="muted">New My Portfolio checkpoint summaries upload when connected. Existing local history can still be uploaded using Manual record synchronization. No account-level details are uploaded.</p><p class="muted" id="cpSyncStatus" role="status">Waiting for local data.</p><button class="btn secondary" type="button" id="cpSyncRetry">Sync checkpoints now</button>';
+$("sharepoint-connection")?.append(syncPanel);$("cpSyncRetry").onclick=()=>void sync();
 window.marketCheckpointPerformance={dateKey,weekKey,trading,periodData,renderTrend,startRefresh,finishRefresh,mark,sync};
 window.addEventListener("market-sp-connected",()=>void sync());
 window.addEventListener("market-sp-disconnected",()=>{notice="SharePoint disconnected; new checkpoints saved locally.";refreshTrend()});
