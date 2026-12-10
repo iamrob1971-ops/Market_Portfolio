@@ -442,17 +442,17 @@ function renderMonthlyPrompt(){
 function renderDashboardCheckpointTrend(){
  const host=$("dashboardCheckpointTrend");if(!host)return;
  if(state.dashboardPrivacyHidden){host.innerHTML='<span class="trend-caption">Checkpoint values hidden · ****</span>';return}
- const points=(state.snapshots||[]).filter(x=>x.filter===filter&&(x.estimatedValue??x.total)!=null&&Number.isFinite(Number(x.estimatedValue??x.total))&&Number.isFinite(Date.parse(x.capturedAt||x.date)))
+ const points=(state.snapshots||[]).filter(x=>x.filter===filter&&(x.reportedValue??x.total)!=null&&Number.isFinite(Number(x.reportedValue??x.total))&&Number.isFinite(Date.parse(x.capturedAt||x.date)))
   .slice().sort((a,b)=>Date.parse(a.capturedAt||a.date)-Date.parse(b.capturedAt||b.date)).slice(-24);
- if(points.length<2){host.innerHTML='<span class="trend-caption">Checkpoint history chart appears after two saved observations.</span>';return}
- const values=points.map(x=>Number(x.estimatedValue??x.total)),min=Math.min(...values),max=Math.max(...values),range=max-min;
+ if(points.length<2){host.innerHTML='<span class="trend-caption">Last reported checkpoint chart appears after two saved observations.</span>';return}
+ const values=points.map(x=>Number(x.reportedValue??x.total)),min=Math.min(...values),max=Math.max(...values),range=max-min;
  const coords=values.map((v,i)=>[4+(i/(values.length-1))*292,range?54-(v-min)/range*48:30]);
  const path=coords.map(([x,y],i)=>(i?"L":"M")+x.toFixed(2)+","+y.toFixed(2)).join(" ");
  const last=coords.at(-1),prev=coords.at(-2),previous=values.at(-2),since=values.at(-1)-previous,pctChange=previous>0?100*since/previous:null;
  const shortDate=x=>new Date(x.capturedAt||x.date).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
  const changeColor=since>0?"#23965b":since<0?"#d45b5b":"var(--dash-accent)",changeLabel=(since>0?"+":"")+money(since)+(pctChange===null?"":" · "+(pctChange>0?"+":"")+pctChange.toFixed(2)+"%");
- host.innerHTML='<span class="trend-caption">Saved checkpoint values · '+points.length+' observations</span>'+
- '<svg viewBox="0 0 300 60" role="img" aria-label="Historical estimated portfolio values; final segment highlights the change between the latest two checkpoints"><path d="'+path+'" fill="none" stroke="var(--dash-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M'+prev.join(",")+' L'+last.join(",")+'" fill="none" stroke="'+changeColor+'" stroke-width="3" stroke-linecap="round"/><circle cx="'+prev[0]+'" cy="'+prev[1]+'" r="2.5" fill="var(--dash-accent)"/><circle cx="'+last[0]+'" cy="'+last[1]+'" r="3.5" fill="'+changeColor+'"/></svg>'+
+ host.innerHTML='<span class="trend-caption">Last reported checkpoint values · '+points.length+' observations</span>'+
+ '<svg viewBox="0 0 300 60" role="img" aria-label="Historical brokerage-reported portfolio values; final segment highlights the change between the latest two checkpoints"><path d="'+path+'" fill="none" stroke="var(--dash-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M'+prev.join(",")+' L'+last.join(",")+'" fill="none" stroke="'+changeColor+'" stroke-width="3" stroke-linecap="round"/><circle cx="'+prev[0]+'" cy="'+prev[1]+'" r="2.5" fill="var(--dash-accent)"/><circle cx="'+last[0]+'" cy="'+last[1]+'" r="3.5" fill="'+changeColor+'"/></svg>'+
  '<div class="row" style="gap:6px"><span class="trend-caption">Since previous checkpoint</span><span class="trend-value" style="color:'+changeColor+'">'+esc(changeLabel)+'</span></div>'+
  '<span class="trend-caption">'+esc(shortDate(points.at(-2))+" – "+shortDate(points.at(-1)))+' · Value change, not investment return.</span>';
 }
