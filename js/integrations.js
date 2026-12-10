@@ -16,8 +16,8 @@ function headerPanel(){
  }).join("");
  const spot=state.spotSummary||{};
  const spotDefs=[
-  {id:"XAU",title:"Gold spot",unit:"USD / troy oz"},
-  {id:"XAG",title:"Silver spot",unit:"USD / troy oz"},
+  {id:"XAU",title:"Gold reference",unit:"USD / troy oz"},
+  {id:"XAG",title:"Silver reference",unit:"USD / troy oz"},
   {id:"WTI",title:"WTI crude reference",unit:"USD / barrel"}
  ];
  const spotRows=spotDefs.map(def=>{
@@ -41,7 +41,7 @@ page("live-prices","Price Refresh",'<div class="card"><h2>Price Refresh · Schwa
 page("ai-insights","AI Insights",'<div class="card"><h2>Portfolio Q&A</h2><p>Local calculations answer supported questions directly from your account records. No AI key is needed and nothing is sent to Gemini.</p><div class="formgrid"><label>Scope<select id="ai-scope"><option value="current">Selected owner view</option><option value="all">All owners including managed</option></select></label><label>Question<input id="ai-question" placeholder="What is my estimated dividend income?"></label></div><div class="actions"><button class="btn" id="ai-answer">Answer locally</button><button class="btn secondary" data-ai-q="portfolio">Portfolio overview</button><button class="btn secondary" data-ai-q="dividends">Dividends</button><button class="btn secondary" data-ai-q="energy">Energy / shipping baskets</button><button class="btn secondary" data-ai-q="pnl">Unrealized P&L</button></div><div id="ai-local" class="note">Choose a question or enter your own.</div></div><div class="card"><h2>Gemini Analysis · Review Before Sharing</h2><p>Prepare a grounded prompt using exact figures calculated by the app. Copy to Gemini and review the response. Gemini should explain—not independently invent—account figures.</p><label><input type="checkbox" id="ai-detail" style="width:auto"> Include individual positions, quantities, cost basis and account labels in the prompt</label><div class="actions"><button class="btn" id="ai-prepare">Prepare prompt</button><button class="btn secondary" id="ai-copy">Copy prompt</button></div><label>Review the data you will share<textarea id="ai-prompt" rows="10" readonly></textarea></label><p class="muted">No portfolio data is transmitted automatically. Copy/pasting is explicit; avoid sharing family details you do not want sent to another service.</p><a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer">Open Google AI Studio</a></div><div class="card"><h2>Future in-app Gemini calls</h2><p>Secure Gemini requests will use Azure Functions and Entra authentication. No Gemini secret belongs in this public HTML app.</p></div>');
 const headerSettings=document.createElement("div");
 headerSettings.className="card";
-headerSettings.innerHTML='<h2>Market Overview Header</h2><p>Select which market references to show at the top of the dashboard. These are ETF share prices—not direct index levels, metal spot prices, oil/barrel or Treasury yields.</p><div id="marketHeaderOptions" class="grid"></div><p class="muted" id="refreshCounts"></p><small>The Finnhub indicators are ETF proxies; gold and silver use separate spot feeds, and WTI uses a labeled oil reference. These other providers do not count toward Finnhub requests. Quotes are locally saved; Finnhub prices are applied only after review.</small>';
+headerSettings.innerHTML='<h2>Market Overview Header</h2><p>Select which market references to show at the top of the dashboard. These are ETF share prices—not direct index levels, metal spot prices, oil/barrel or Treasury yields.</p><div id="marketHeaderOptions" class="grid"></div><p class="muted" id="refreshCounts"></p><small>The Finnhub indicators are ETF proxies; gold and silver use Standard Bullion indicative dealer midpoint prices, and WTI uses a labeled oil reference. These other providers do not count toward Finnhub requests. Quotes are locally saved; Finnhub prices are applied only after review.</small>';
 el("live-prices").append(headerSettings);
 headerSettings.style.display="none"; // Hide retired ETF benchmark selection controls.
 headerSettings.addEventListener("change",async event=>{
@@ -57,6 +57,18 @@ const spotStatus=document.createElement("p");spotStatus.id="spot-refresh-status"
 const spotButton=document.createElement("button");spotButton.className="btn secondary";spotButton.textContent="Refresh Gold, Silver & WTI";spotButton.id="refresh-spot";
 const headerActions=el("fh-refresh").parentElement;headerActions.append(spotButton);
 headerActions.append(spotStatus);
+function parseBullion(data,id,now=Date.now()){
+ if(data?.source!=="Standard Bullion"||data.unit!=="USD per troy ounce"||!Array.isArray(data.metals))throw Error("Unexpected Standard Bullion response");
+ const t=Date.parse(data.updated);if(!Number.isFinite(t)||t>now+300000||now-t>5*86400000)throw Error("Invalid or outdated observation timestamp");
+ const matches=data.metals.filter(m=>m.symbol===id);if(matches.length!==1)throw Error("Missing or duplicate metal");
+ const m=matches[0],finite=v=>typeof v==="number"&&Number.isFinite(v),bid=m.bid,ask=m.ask;
+ if(!finite(bid)||!finite(ask)||bid<=0||ask<bid)throw Error("Invalid dealer bid/ask");
+ const price=(bid+ask)/2,open=finite(m.open)&&m.open>0?m.open:null;
+ const change=finite(m.changeToday?.amount)?m.changeToday.amount:null,changePct=finite(m.changeToday?.percent)?m.changeToday.percent:null;
+ const changes={};for(const k of ["1w","1m","1y"])if(finite(m.changes?.[k]))changes[k]=m.changes[k];
+ return {price,asof:data.updated,source:"Standard Bullion",sourceUrl:"https://standardbullion.com",description:"Indicative dealer midpoint · Data by Standard Bullion · daily change as reported (ask vs open)",bid,ask,open,change,changePct,changes,changeAgainst:"Provider-reported ask vs open",fetchedAt:new Date(now).toISOString(),refreshError:null};
+}
+function markMetalFailure(id,message){state.spotSummary??={};state.spotSummary[id]={...(state.spotSummary[id]||{}),refreshError:String(message),failedAt:new Date().toISOString()};}
 async function fetchSpot(onlyId){
  if(spotRunning)return {error:"Market sources are refreshing."};
  const ids=onlyId?[onlyId]:["XAU","XAG","WTI"];
@@ -66,30 +78,19 @@ async function fetchSpot(onlyId){
  spotRunning=true;ids.forEach(id=>spotLastById[id]=now);spotButton.disabled=true;
  let successes=0,errors=[];
  try{
-  for(const [id,api] of [["XAU","https://api.gold-api.com/price/XAU"],["XAG","https://api.gold-api.com/price/XAG"]]){
-   if(onlyId&&onlyId!==id)continue;
+  if(ids.some(id=>id==="XAU"||id==="XAG")){
+   const metals=ids.filter(id=>id==="XAU"||id==="XAG");
    try{
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
-    let res;try{res=await fetch(api,{cache:"no-store",signal:controller.signal})}finally{clearTimeout(timer)}
+    const res=await fetch("https://standardbullion.com/spot-prices.json",{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(10000)});
     if(!res.ok)throw Error("HTTP "+res.status);
-    const q=await res.json();
-    const price=Number(q.price),asof=q.updatedAt;
-    if(!(price>0)||!Number.isFinite(Date.parse(asof))||q.symbol!==id||q.currency!=="USD")throw Error("Invalid spot quote or timestamp");
-    if(!state.spotSummary||typeof state.spotSummary!=="object")state.spotSummary={};
-    const day=new Date(asof).toISOString().slice(0,10);
-    const old=state.spotSummary[id];
-    let ref=old?.reference?.quoteDay===day&&old.reference.symbol===id&&old.reference.currency==="USD"&&Number(old.reference.previousClose)>0?old.reference:null;
-    if(!ref)try{
-     const response=await fetch("https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net/api/metals/previous-close?symbol="+id+"&day="+day,{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(16000)});
-     if(!response.ok)throw Error("reference HTTP "+response.status);
-     const result=await response.json();
-     if(result.symbol!==id||result.quoteDay!==day||result.currency!=="USD"||!(Number(result.previousClose)>0)||result.source!=="Gold-API OHLC")throw Error("invalid historical reference");
-     ref=result;
-    }catch(e){errors.push(id+" daily change: "+String(e.message||e));}
-    const close=ref?Number(ref.previousClose):null;
-    state.spotSummary[id]={price,asof,source:"Gold-API",description:"Spot ("+id+"/USD) · Gold-API"+(ref?" · change vs prior UTC-day reference":""),reference:ref,previousClose:close,change:close===null?null:price-close,changePct:close===null?null:100*(price-close)/close};
-    successes++;
-   }catch(e){errors.push(id+": "+String(e.message||e))}
+    const data=await res.json();
+    for(const id of metals)try{
+     const q=parseBullion(data,id);
+     state.spotSummary??={};
+     if(Date.parse(state.spotSummary[id]?.asof)>Date.parse(q.asof))throw Error("Older observation; retained saved price");
+     state.spotSummary[id]=q;successes++;
+    }catch(e){errors.push(id+": "+e.message);markMetalFailure(id,e.message);}
+   }catch(e){for(const id of metals){errors.push(id+": "+e.message);markMetalFailure(id,e.message);}}
   }
   if(!onlyId||onlyId==="WTI")try{
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
@@ -106,7 +107,7 @@ async function fetchSpot(onlyId){
    state.spotSummary.WTI={price,asof,source:"AmericasOilWatch",description:label+" · "+(q.provider||"AmericasOilWatch"),change:q.changeUsd!=null&&Number.isFinite(delta)?delta:null,changePct:q.changePct!=null&&Number.isFinite(pct)?pct:null,changeAgainst:q.changeAgainst||null,quoteType:q.quoteType||null};
    successes++;
   }catch(e){errors.push("WTI: "+String(e.message||e))}
-  if(successes){await save()}
+  if(successes||ids.some(id=>id==="XAU"||id==="XAG")){await save()}
   spotStatus.textContent=successes+" of "+ids.length+" non-Finnhub market quotes updated."+(errors.length?" Unavailable: "+errors.join("; "):"")+" Finnhub request count unchanged.";
   return successes?{ok:true}:{error:"No usable market quote: "+errors.join("; ")};
  }finally{spotRunning=false;spotButton.disabled=false}
