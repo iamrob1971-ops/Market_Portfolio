@@ -152,7 +152,7 @@ window.MarketSharePoint={
   try{
    const access=await token(),site=await get(BASE+"/sites/"+HOST+":"+SITE,access);
    const lists=await pages(BASE+"/sites/"+encodeURIComponent(site.id)+"/lists?$select=id,name,displayName",access);
-   const paths={};
+   const paths={},columnMaps={};
    for(const name of Object.keys(schema)){
     const list=lists.find(x=>x.name===name||x.displayName===name);
     if(!list)throw Error("Missing list "+name);
@@ -161,14 +161,22 @@ window.MarketSharePoint={
     const map=new Map(cols.map(c=>[c.name,c]));
     for(const [field,type] of Object.entries(schema[name]))if(!map.has(field)||!typeMatches(map.get(field),type))throw Error(name+": invalid column "+field);
     const k=map.get(ids[name]);if(!k.required||!k.enforceUniqueValues)throw Error(name+": unique required identifier needed.");
-    paths[name]=path;
+    paths[name]=path;columnMaps[name]=map;
    }
    return await work({
     read:async name=>{if(!paths[name])throw Error("Unknown list");return pages(paths[name]+"/items?$expand=fields",access)},
     readItem:async(name,id)=>{if(!paths[name]||!/^[0-9]+$/.test(String(id)))throw Error("Invalid list item identity");return get(paths[name]+"/items/"+encodeURIComponent(String(id))+"?$expand=fields",access)},
     insert:async(name,fields)=>{
      if(!paths[name])throw Error("Unknown list");
-     for(const k of Object.keys(fields))if(!Object.hasOwn(schema[name],k))throw Error("Unexpected field "+k);
+     fields={...fields};
+     for(const k of Object.keys(fields)){
+      if(Object.hasOwn(schema[name],k))continue;
+      if(name==="Market_Checkpoints"&&["DateKey","WeekKey"].includes(k)){
+       const col=columnMaps[name].get(k);if(!col){delete fields[k];continue}
+       if(!typeMatches(col,"text"))throw Error("Market_Checkpoints: invalid column "+k);
+      }else throw Error("Unexpected field "+k);
+     }
+     if(name==="Market_Checkpoints"&&fields.CheckpointType==="daily"&&!columnMaps[name].get("CheckpointType")?.choice?.choices?.includes("daily"))throw Error("Add daily to the CheckpointType choices in SharePoint.");
      const res=await fetch(paths[name]+"/items",{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},body:JSON.stringify({fields})});
      if(!res.ok)throw Error(name+": create failed (HTTP "+res.status+"). Recheck before retrying.");
      return res.json();
