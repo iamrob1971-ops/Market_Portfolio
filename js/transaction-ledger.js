@@ -43,6 +43,48 @@ function comparable(p){return stable(p);}
 function summarizeScope(rows){const s=lib.summarize(rows);return s;}
 function summaryText(s){return Object.entries(s.totals).map(([k,v])=>(lib.summaryCategories[k]||k)+": "+lib.formatAmount(v)).join("\n")+"\nMissing FX: "+s.missing+" · Held: "+s.held;}
 function compare(direct,remote){const a=new Map(direct.map(x=>[x.k,x.p])),b=new Map(remote.map(x=>[x.k,x.p]));const missing=[...a.keys()].filter(k=>!b.has(k)),extra=[...b.keys()].filter(k=>!a.has(k)),changed=[...a.keys()].filter(k=>b.has(k)&&comparable(a.get(k))!==comparable(b.get(k)));const sa=summarizeScope([...a.values()]),sb=summarizeScope([...b.values()]);const delta=Object.keys(sa.totals).map(k=>[k,sb.totals[k]-sa.totals[k]]).filter(([,v])=>Math.abs(v)>.005);return {missing,extra,changed,delta,sa,sb,match:!missing.length&&!extra.length&&!changed.length&&!delta.length&&sa.missing===sb.missing&&sa.held===sb.held};}
+// Preserve stored records, but hold new rows if their reporting identity may collide.
+function planInsert(direct,remote,result){
+ const missing=new Set(result.missing),existing=new Map(remote.map(x=>[x.k,x.p])),changed=new Set(result.changed),held=[],pending=[];
+ const fingerprint=p=>JSON.stringify([p.broker,p.accountId,p.date,p.type,p.symbol,p.currency,p.amount==null?null:Number(p.amount)]);
+ const byFingerprint=new Map();
+ for(const x of remote){const f=fingerprint(x.p);if(!byFingerprint.has(f))byFingerprint.set(f,[]);byFingerprint.get(f).push(x);}
+ const combined=lib.deduplicate([...remote.map(x=>x.p),...direct.filter(x=>missing.has(x.k)).map(x=>x.p)]);
+ const recalc=new Map(combined.map(p=>[p.key,p]));
+ const reportingEqual=(a,b)=>a&&b&&a.includeInReporting===b.includeInReporting&&!!a.review===!!b.review&&(a.duplicateOf??null)===(b.duplicateOf??null);
+ const affected=new Set(remote.filter(x=>!reportingEqual(x.p,recalc.get(x.p.key))).map(x=>fingerprint(x.p)));
+ const financial=p=>stable([p.date,p.type,p.category,p.symbol,p.currency,p.amount,p.includeInReporting,p.duplicateOf,!!p.review,lib.usdValue(p)]);
+ for(const x of direct.filter(x=>changed.has(x.k)))if(financial(x.p)!==financial(existing.get(x.k))){affected.add(fingerprint(x.p));affected.add(fingerprint(existing.get(x.k)));}
+ for(const x of direct){
+  if(!missing.has(x.k))continue;
+  const p=x.p,f=fingerprint(p),matches=byFingerprint.get(f)||[];
+  let reason="";
+  if(p.review||p.possibleAdjacentDuplicate||["id_conflict","needs_review","same_provider_id"].includes(p.duplicateStatus))reason="Incoming transaction requires duplicate or financial review";
+  else if(affected.has(f)||!reportingEqual(p,recalc.get(p.key)))reason="Would change duplicate/reporting treatment of existing history";
+  else if(matches.length&&!(!p.includeInReporting&&p.duplicateStatus==="usbank_matched_duplicate"&&matches.some(m=>m.p.key===p.duplicateOf&&m.p.includeInReporting)))reason="Same economic fingerprint as another stored transaction";
+  // An excluded duplicate must have a valid retained or eligible counterpart.
+  if(reason)held.push({x,reason});else pending.push(x);
+ }
+ let moved=true;while(moved){moved=false;for(let i=pending.length-1;i>=0;i--){const p=pending[i].p;if(!p.includeInReporting&&p.duplicateOf&&!remote.some(x=>x.p.key===p.duplicateOf&&x.p.includeInReporting)&&!pending.some(x=>x.p.key===p.duplicateOf&&x.p.includeInReporting)){held.push({x:pending[i],reason:"Duplicate counterpart is not eligible for insertion"});pending.splice(i,1);moved=true}}}
+ return {pending,held};
+}
+function differences(a,b,prefix="",out=[]){
+ if(stable(a)===stable(b))return out;
+ if(a&&b&&typeof a==="object"&&typeof b==="object"&&!Array.isArray(a)&&!Array.isArray(b)){
+  for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort())differences(a[k],b[k],prefix?prefix+"."+k:k,out);
+ }else out.push({field:prefix||"value",stored:a,incoming:b});
+ return out;
+}
+function discrepancyText(direct,remote,result,held=[]){
+ const a=new Map(direct.map(x=>[x.k,x.p])),b=new Map(remote.map(x=>[x.k,x.p]));
+ const identify=p=>[brokerLabels[p.broker]||p.broker,p.accountLabel||p.accountId,p.date,p.symbol||"(cash / no symbol)",p.category,p.amount+" "+p.currency,"ID "+p.id].join(" · ");
+ const display=v=>v===undefined?"(absent)":JSON.stringify(v);
+ const lines=[];
+ for(const k of result.changed){const stored=b.get(k),incoming=a.get(k);lines.push("DIFFERENT — "+identify(incoming));for(const d of differences(stored,incoming))lines.push("  "+d.field+": SharePoint "+display(d.stored)+" | Brokerage "+display(d.incoming));}
+ for(const k of result.extra)lines.push("EXTRA — retained in SharePoint: "+identify(b.get(k)));
+ for(const h of held)lines.push("HELD — "+identify(h.x.p)+" · "+h.reason);
+ return lines.length?"\n\nDISCREPANCY REVIEW (read-only; stored records preserved)\n"+lines.join("\n"):"";
+}
 let running=false;
 async function run(action,provided=null,statusSink=report){if(running)return;running=true;for(const id of ["tl-schema","tl-save","tl-compare"])$(id).disabled=true;let inserted=0;
  try{const snap=action==="schema"?null:provided||window.marketDividendHistory.snapshot();return await MarketSharePoint.transactions(async api=>{const cfg=schemaMap(api.columns);const info=api.list.displayName+" · "+api.list.id+"\n"+api.columns.filter(c=>!c.hidden&&!c.readOnly).map(c=>c.name+" ("+(c.choice?"choice: "+c.choice.choices.join(", "):c.text?.allowMultipleLines?"multiline text":c.text?"text":c.number?"number":c.dateTime?"date":c.boolean?"yes/no":"other")+")"+(c.required?" required":"")+(c.enforceUniqueValues?" unique":"")).join("\n");
@@ -54,12 +96,14 @@ async function run(action,provided=null,statusSink=report){if(running)return;run
  let remote=await read(),scoped=remote.filter(x=>scope(x.p)),result=compare(direct,scoped);
  const label=snap.start+" to "+snap.end+" · "+snap.brokers.map(b=>brokerLabels[b]).join(", ")+" · all accounts";
  const text=r=>label+"\nDirect records: "+direct.length+" · SharePoint records: "+(direct.length-r.missing.length+r.extra.length)+"\nMissing: "+r.missing.length+" · Extra: "+r.extra.length+" · Different: "+r.changed.length+"\n"+(r.match?"MATCH — record contents and totals agree.":"NOT MATCHED")+"\n\nDirect totals:\n"+summaryText(r.sa)+"\n\nSharePoint totals:\n"+summaryText(r.sb);
- statusSink(text(result));if(action==="compare")return result;
- if(result.changed.length||result.extra.length)throw Error("Existing differing or extra records require review. No overwrite performed.");
- const missing=new Set(result.missing),pending=direct.filter(x=>missing.has(x.k));if(!pending.length){statusSink("0 new records inserted.\n"+text(result));return result;}
- if(!confirm("Save "+pending.length+" financial transaction records to "+api.list.displayName+"?\n"+label+"\nOriginal transaction details, provider account identifiers and account labels are included. Confirm this private list's permissions. Existing records will not be overwritten."))return;
+ const plan=planInsert(direct,remote,result),pending=plan.pending;
+ const details=()=>discrepancyText(direct,scoped,result,plan.held);
+ const outcome=()=>({ ...result,completed:true,inserted,held:plan.held.length});
+ statusSink(text(result)+details());if(action==="compare")return result;
+ if(!pending.length){statusSink("0 new records inserted. "+plan.held.length+" held for review. Existing records unchanged.\n"+text(result)+details());return outcome();}
+ if(!confirm("Save "+pending.length+" financial transaction records to "+api.list.displayName+"?\n"+label+"\nOriginal transaction details, provider account identifiers and account labels are included. Confirm this private list's permissions. Existing records will not be overwritten.\n"+result.changed.length+" differing, "+result.extra.length+" extra and "+plan.held.length+" held records will remain for review."))return null;
  for(const x of pending){await api.insert(x.f);inserted++;if(inserted%10===0)statusSink("Inserted "+inserted+" of "+pending.length+"; verifying after completion…");}
- remote=await read();result=compare(direct,remote.filter(x=>scope(x.p)));statusSink("Inserted "+inserted+" records.\n"+text(result));return result;
+ remote=await read();scoped=remote.filter(x=>scope(x.p));result=compare(direct,scoped);statusSink("Inserted "+inserted+" records. Existing records unchanged. "+plan.held.length+" held for review.\n"+text(result)+details());return outcome();
  });}catch(e){statusSink("Stopped: "+e.message+"\nConfirmed inserts: "+inserted+". Re-read before retrying.");return null;}finally{running=false;for(const id of ["tl-schema","tl-save","tl-compare"])$(id).disabled=false;}}
 const cache=new Map();
 async function load(start,end,force=false){
