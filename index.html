@@ -11,7 +11,16 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboard .dashboard-eyebrow{font-size:11px;font-weight:750;letter-spacing:.12em;color:var(--dash-sub)}
 #dashboard .dashboard-topline{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin:5px 0 14px}
 #dashboard .dashboard-heading{font-size:22px;margin:1px 0 0;font-weight:760}
-#dashboard .dashboard-top-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#dashboard .dashboard-top-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;width:100%}
+#dashboard .dashboard-heading-block{flex:1 1 250px}
+#dashboard .dashboard-prayer{flex:0 1 620px;max-width:100%;min-width:0;align-self:flex-start;border-left:2px solid var(--dash-border);padding:2px 0 2px 12px;color:var(--dash-sub);font-size:12px;line-height:1.45}
+#dashboard .dashboard-prayer-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px}
+#dashboard .dashboard-prayer-top strong{color:var(--dash-text);font-size:12px}
+#dashboard .dashboard-prayer .dashboard-icon-btn{font-size:11px;padding:3px 8px;min-height:0}
+#dashboard #dashboardPrayerText{white-space:pre-wrap;overflow-wrap:anywhere}
+#dashboard #dashboardPrayerEditor textarea{box-sizing:border-box;width:100%;min-height:110px;resize:vertical;color:var(--dash-text);background:transparent;border:1px solid var(--dash-border);border-radius:6px;padding:8px;font:inherit}
+#dashboard .dashboard-prayer [hidden]{display:none!important}
+@media(max-width:700px){#dashboard .dashboard-prayer{flex-basis:100%;width:100%}}
 #dashboard .dashboard-icon-btn{border:1px solid var(--dash-border);border-radius:9px;background:var(--dash-card);color:var(--dash-text);padding:7px 12px;white-space:nowrap}
 #dashboard .monthly-checkpoint{position:relative;margin:0;padding:0;border:0;background:transparent;color:inherit;display:block}
 #dashboard .checkpoint-trigger{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border-radius:9px;background:var(--dash-card);border:1px solid var(--dash-border);color:var(--dash-text);font-weight:650;white-space:nowrap}
@@ -131,7 +140,13 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 <nav><button data-tab="dashboard" class="active">Dashboard</button><button data-tab="accounts">Accounts & Owners</button><button data-tab="holdings">Holdings</button><button data-tab="transactions">Transactions</button><button data-tab="income">Income</button><button data-tab="baskets">Baskets</button><button data-tab="market">Market Indicators</button><button data-tab="data">Import & Backup</button></nav>
 <section id="dashboard" class="tab show">
  <div class="dashboard-topline">
-  <div><span class="dashboard-eyebrow">PORTFOLIO OVERVIEW</span><h2 class="dashboard-heading">Your investments at a glance</h2></div>
+  <div class="dashboard-heading-block"><span class="dashboard-eyebrow">PORTFOLIO OVERVIEW</span><h2 class="dashboard-heading">Your investments at a glance</h2></div>
+  <aside class="dashboard-prayer" aria-label="Personal prayer">
+   <div class="dashboard-prayer-top"><strong>Pray:</strong><button type="button" id="dashboardPrayerEdit" class="dashboard-icon-btn" aria-controls="dashboardPrayerEditor" aria-expanded="false">✎ Edit</button></div>
+   <div id="dashboardPrayerText">Father, grant me discernment in financial stewardship, integrity in technology development, wisdom in professional leadership, and patience in parenting. Help me use my abilities constructively and distinguish necessary correction from unnecessary conflict. Give me humility to listen, courage to defend truth, and gentleness in addressing disagreement.</div>
+   <div id="dashboardPrayerEditor" hidden><textarea id="dashboardPrayerInput" aria-label="Prayer text" maxlength="4000" rows="5"></textarea><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px"><button type="button" id="dashboardPrayerSave" class="dashboard-icon-btn">Save locally</button><button type="button" id="dashboardPrayerCancel" class="dashboard-icon-btn">Cancel</button></div></div>
+   <span id="dashboardPrayerStatus" role="status" style="font-size:11px"></span>
+  </aside>
   <div class="dashboard-top-actions"><button type="button" class="dashboard-icon-btn" id="dashboardRefreshPrices">↻ Refresh prices</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshAll">↻ Refresh all</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshFidelity">↻ Fidelity</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshSchwab">↻ Schwab</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshUSBank">↻ U.S. Bank</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshIBKR">↻ IBKR</button><button type="button" class="dashboard-icon-btn" id="dashboardRefreshAccounts">Brokerage connections</button>
    <button type="button" class="dashboard-icon-btn" id="dashboardRefreshIndexes">↻ Market indices</button><button type="button" id="dashboardResearchToggle" class="dashboard-icon-btn" aria-controls="dashboardResearchPanel" aria-expanded="false">⌕ Research ticker</button>
    <button type="button" id="dashboardThemeToggle" class="dashboard-icon-btn" aria-label="Switch dashboard color theme" title="Switch dashboard color theme">◐ <span id="dashboardThemeLabel">Dark mode</span></button>
@@ -902,4 +917,19 @@ apply(document.body);
 const observer=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1)apply(node);});
 observer.observe(document.body,{childList:true,subtree:true});
 })();
-</script><script>load().then(()=>{if(window.MarketSharePoint?.isConnected())void window.marketCheckpointPerformance?.sync()}).catch(e=>{console.error(e);alert("Local startup failed: "+e.message)});</script></body></html>
+</script><script>load().then(()=>{if(window.MarketSharePoint?.isConnected())void window.marketCheckpointPerformance?.sync()}).catch(e=>{console.error(e);alert("Local startup failed: "+e.message)});</script><script>
+(()=>{"use strict";
+ const key="MarketPortfolio.dashboardPrayer.v1",get=id=>document.getElementById(id);
+ const view=get("dashboardPrayerText"),edit=get("dashboardPrayerEdit"),editor=get("dashboardPrayerEditor"),input=get("dashboardPrayerInput"),status=get("dashboardPrayerStatus");
+ if(!view||!edit||!editor||!input||!status)return;
+ let current=view.textContent;
+ try{const stored=localStorage.getItem(key);if(stored!==null)current=stored;}catch(e){status.textContent="Local storage unavailable."}
+ const draw=()=>{view.textContent=current||"No prayer entered.";};
+ const toggle=open=>{editor.hidden=!open;view.hidden=open;edit.hidden=open;edit.setAttribute("aria-expanded",String(open));if(open){input.value=current;input.focus();}else edit.focus();};
+ draw();
+ edit.addEventListener("click",()=>{status.textContent="";toggle(true)});
+ get("dashboardPrayerCancel").addEventListener("click",()=>{status.textContent="";toggle(false)});
+ get("dashboardPrayerSave").addEventListener("click",()=>{const next=input.value.trim();try{localStorage.setItem(key,next);current=next;draw();toggle(false);status.textContent="Saved locally on this browser."; }catch(e){status.textContent="Unable to save locally. Your edit has been retained in the editor."; }});
+ window.addEventListener("storage",e=>{if(e.key===key&&editor.hidden){current=e.newValue===null?"Father, grant me discernment in financial stewardship, integrity in technology development, wisdom in professional leadership, and patience in parenting. Help me use my abilities constructively and distinguish necessary correction from unnecessary conflict. Give me humility to listen, courage to defend truth, and gentleness in addressing disagreement.":e.newValue;draw();}});
+})();
+</script></body></html>
