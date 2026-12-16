@@ -71,7 +71,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 #dashboard .dashboard-holdings-heading small{color:var(--dash-sub)}
 #dashboard .dashboard-holdings-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #dashboard .dashboard-holdings-tools input{width:220px;max-width:100%;padding:8px 10px;background:var(--dash-card);color:var(--dash-text);border:1px solid var(--dash-border)}
-#dashboard .dashboard-holdings-tools .btn{padding:8px 11px}
+#dashboard .dashboard-holdings-tools .btn{padding:8px 11px}#dashboard #dashboardHoldingsCombined[aria-pressed="true"]{background:var(--dash-accent);color:#fff}
 #dashboard .dashboard-holdings-table .tablewrap{max-height:none;overflow:auto}
 #dashboard .dashboard-holdings-table table{min-width:730px;font-size:12px}#dashboard .dashboard-holdings-table th,#dashboard .dashboard-holdings-table td{padding-left:6px;padding-right:6px}#dashboard .dashboard-holdings-table .holding-account-label{width:145px;max-width:145px;line-height:1.25}#dashboard .dashboard-holdings-table .holding-ticker-layout{grid-template-columns:54px 20px 43px;gap:2px;width:121px}#dashboard .dashboard-holdings-table .holding-ticker-layout button{width:20px;height:23px;min-width:20px;flex-basis:20px}#dashboard .dashboard-holdings-table .holding-ticker-layout button svg{width:15px;height:15px}
 #dashboard .dashboard-holdings-table th,#dashboard .dashboard-holdings-table td{padding:10px 8px}
@@ -162,7 +162,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
  <div class="card dashboard-holdings-card">
   <div class="dashboard-holdings-heading">
    <div><h2>Holdings</h2><small>Same saved columns as your Holdings view · per-ticker ↻ refresh</small></div>
-   <div class="dashboard-holdings-tools"><label class="sr-only" for="dashboardHoldingsSearch">Search holdings</label><input type="search" id="dashboardHoldingsSearch" placeholder="Ticker(s) or account…" title="Search a ticker or account; separate multiple exact tickers with commas or semicolons, e.g. RIG, CAT; NVDA." autocomplete="off"><button type="button" class="btn secondary" id="dashboardHoldingsColumns">⚙ Columns</button><button type="button" class="btn secondary" id="dashboardHoldingsFull">Full holdings</button></div>
+   <div class="dashboard-holdings-tools"><label class="sr-only" for="dashboardHoldingsSearch">Search holdings</label><input type="search" id="dashboardHoldingsSearch" placeholder="Ticker(s) or account…" title="Search a ticker or account; separate multiple exact tickers with commas or semicolons, e.g. RIG, CAT; NVDA." autocomplete="off"><button type="button" class="btn secondary" id="dashboardHoldingsColumns">⚙ Columns</button><button type="button" class="btn secondary" id="dashboardHoldingsCombined" aria-pressed="false" title="Combine identical securities across all brokerages in the selected owner portfolio">Combined holdings</button><button type="button" class="btn secondary" id="dashboardHoldingsFull">Full holdings</button></div>
   </div>
   <div class="dashboard-holdings-filters"><div id="dashboardBrokerPills" role="group" aria-label="Filter holdings by brokerage"></div><div class="dashboard-account-block"><label class="dashboard-account-filter">Account <select id="dashboardAccountFilter" aria-label="Filter dashboard holdings by account"></select></label><div id="dashboardAccountSummary" aria-label="Selected account income and cash" hidden></div></div></div><div id="dashboardHoldingsSummary" class="holdings-summary-ribbon" aria-label="Filtered holdings totals"></div><div id="dashboardHoldingsTable" class="dashboard-holdings-table"></div>
   <div class="dashboard-holdings-footer"><span id="dashboardHoldingsCount" class="muted"></span><button id="dashboardHoldingsMore" class="btn secondary" type="button">Show more</button></div>
@@ -500,7 +500,7 @@ function renderDashboardMarketStrip(){
   return '<div class="dash-ticker" title="'+esc(tip)+'"><span class="dash-ticker-name">'+esc(item.label)+'</span><button type="button" class="dash-refresh" data-refresh-market="'+esc(item.id)+'" title="Refresh '+esc(item.label)+'" aria-label="Refresh '+esc(item.label)+'">↻</button><strong class="dash-ticker-value">'+shown+'</strong><span class="dash-ticker-move">'+changeHTML+'</span><span class="dash-ticker-time">'+esc(dateText(x?.asof||x?.fetchedAt))+(oldMetal?' · Last known':x?.refreshError?' · Unavailable':'')+'</span>'+(metal&&x?.source==="Standard Bullion"?'<a href="https://standardbullion.com" target="_blank" rel="noopener noreferrer" style="font-size:10px;color:inherit">Standard Bullion · midpoint</a>':'')+'</div>';
  }).join("");
 }
-let dashboardHoldingsExpanded=false,dashboardBroker="";
+let dashboardHoldingsExpanded=false,dashboardBroker="",dashboardCombined=false,combinedSort={key:"value",direction:"desc"};
 function dashboardBrokerKey(a){return String(a?.broker||"").trim().toLowerCase()}
 function renderDashboardFilters(){
  const aa=accounts(),brokers=new Map();
@@ -512,7 +512,7 @@ function renderDashboardFilters(){
   const b=document.createElement("button");b.type="button";b.className="broker-filter-pill";b.textContent=name;b.setAttribute("aria-pressed",String(key===dashboardBroker));
   const scope=key?aa.filter(a=>dashboardBrokerKey(a)===key):aa,amount=marketEstimate(scope).estimated;
   const projected=window.marketIncomeProjection?.dashboardTotals(scope),actual=window.marketDashboardIncome?.totals(scope);
-  b.onclick=()=>{dashboardBroker=key;$("dashboardAccountFilter").value="";dashboardHoldingsExpanded=false;renderDashboardHoldings()};
+  b.onclick=()=>{dashboardCombined=false;dashboardBroker=key;$("dashboardAccountFilter").value="";dashboardHoldingsExpanded=false;renderDashboardHoldings()};
   return {b,amount,projected,actual,cash:dashboardAvailableCash(scope),scope};
  });
  const fmtIncome=n=>state.dashboardPrivacyHidden?"****":n==null||!Number.isFinite(n)?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);
@@ -539,11 +539,62 @@ function renderDashboardFilters(){
 function dashboardTickerTerms(query){return [...new Set(String(query||"").toUpperCase().split(/[,;]/).map(t=>t.trim()).filter(Boolean))];}
 function dashboardTickerMatch(h,terms){const symbol=String(h?.symbol||"").trim().toUpperCase(),alias=String(h?holdingQuoteKey(h)||"":"").toUpperCase();return terms.some(t=>t===symbol||t===alias||(h?.currency==="NOK"&&t===symbol.replace(/\.(XOSE|OL)$/,"")));}
 function dashboardSingleQuantity(rows){if(!rows.length)return null;const identity=h=>[holdingQuoteKey(h)||String(h.symbol||"").trim().toUpperCase(),String(h.currency||"USD").toUpperCase(),h.kind==="money"?"money":"security"].join("|");if(new Set(rows.map(identity)).size!==1||rows.some(h=>!String(h.symbol||"").trim()||h.quantity==null||h.quantity===""||!Number.isFinite(Number(h.quantity))))return null;return {ticker:String(rows[0].symbol).toUpperCase(),quantity:rows.reduce((n,h)=>n+Number(h.quantity),0)};}
+function combinedHoldingIdentity(h){
+ const currency=String(h.currency||"USD").toUpperCase(),symbol=String(h.symbol||"").trim().toUpperCase();
+ const rawExchange=String(h.exchange||h.exchangeCode||h.listingExchange||"").toUpperCase();
+ const oslo=currency==="NOK"&&(/\.(XOSE|OL)$/.test(symbol)||["OSE","XOSE","OSLO"].includes(rawExchange)||osloSymbols.has(symbol));
+ const canonical=oslo?symbol.replace(/\.(XOSE|OL)$/,"")+".OL":symbol;
+ const exchange=oslo?"XOSE":currency==="USD"&&["","US","NYSE","NASDAQ","AMEX","ARCX","XNAS","XNYS","NYSEARCA","BATS","XASE"].includes(rawExchange)?"US":rawExchange;
+ return JSON.stringify([canonical,currency,exchange,h.kind==="money"?"money":"security",canonical?"":h.id]);
+}
+function combinedHoldingGroups(rows,allAccounts,denominator){
+ const map=new Map(),byId=new Map(allAccounts.map(a=>[a.id,a]));
+ const finite=v=>v!==null&&v!==undefined&&v!==""&&Number.isFinite(Number(v));
+ const sum=(rs,fn)=>{const values=rs.map(fn).filter(finite).map(Number);return {value:values.length?values.reduce((a,b)=>a+b,0):null,partial:values.length<rs.length}};
+ for(const h of rows){const key=combinedHoldingIdentity(h);if(!map.has(key))map.set(key,[]);map.get(key).push(h)}
+ return [...map].map(([key,hs])=>{
+  const [ticker,currency]=JSON.parse(key),a=hs[0],value=sum(hs,reportingHoldingValue),pnl=sum(hs,estimatedProfit),shares=sum(hs,h=>h.quantity),basis=sum(hs,basisUSD),daily=coveredDailyChange(hs);
+  const prices=hs.map(effectivePrice).filter(finite).map(Number),priors=hs.map(holdingPrior).filter(v=>finite(v)&&Number(v)>0).map(Number);
+  const uniform=vs=>vs.length===hs.length&&vs.every(v=>Math.abs(v-vs[0])<1e-8)?vs[0]:null;
+  const accountIds=[...new Set(hs.map(h=>h.accountId))],brokers=[...new Set(accountIds.map(id=>byId.get(id)?.broker||"Unknown"))];
+  return {key,ticker,currency,hs,representative:a,accountIds,brokers,labels:accountIds.map(id=>label(byId.get(id))),value,pnl,shares,basis,daily,last:uniform(prices),previous:uniform(priors),weight:denominator>0&&value.value!==null?100*value.value/denominator:null,money:a.kind==="money"};
+ });
+}
+function renderCombinedHoldings(){
+ const host=$("dashboardHoldingsTable"),counter=$("dashboardHoldingsCount"),more=$("dashboardHoldingsMore"),ribbon=$("dashboardHoldingsSummary"),hidden=!!state.dashboardPrivacyHidden;
+ const aa=accounts(),hs=holdings(),equity=marketEstimate(aa).estimated,groups=combinedHoldingGroups(hs,aa,equity);
+ const query=($("dashboardHoldingsSearch").value||"").trim().toLowerCase(),terms=dashboardTickerTerms(query),multi=/[,;]/.test(query);
+ const matches=groups.filter(g=>!query||g.hs.some(h=>dashboardTickerMatch(h,terms))||(!multi&&(g.ticker+" "+g.currency+" "+g.labels.join(" ")+" "+g.hs.map(h=>h.description||"").join(" ")).toLowerCase().includes(query)));
+ const get=g=>({ticker:g.ticker,shares:g.shares.value,value:g.value.value,weight:g.weight,pnl:g.pnl.value,basis:g.basis.value,day:g.daily.count?g.daily.change:null,dayPct:g.daily.base>0?100*g.daily.change/g.daily.base:null,accounts:g.accountIds.length,last:g.last,previous:g.previous})[combinedSort.key];
+ matches.sort((a,b)=>{const x=get(a),y=get(b);if(x==null||y==null)return x==null?(y==null?a.ticker.localeCompare(b.ticker):1):-1;return (combinedSort.direction==="asc"?1:-1)*(typeof x==="string"?x.localeCompare(y):x-y)||a.ticker.localeCompare(b.ticker)});
+ const columns=[["ticker","Ticker"],["accounts","Accounts"],["shares","Total shares"],["last","Last price"],["previous","Previous close"],["dayPct","Day change"],["day","Position day (USD)"],["value","Market value (USD)"],["weight","Portfolio weight"],["basis","Basis (USD)"],["pnl","Unrealized P&L (USD)"]];
+ const sign=n=>n>0?"positive":n<0?"negative":"",fmt=(v,format=money)=>v==null?"—":hidden?"****":format(v),partial=(x,format=money)=>fmt(x.value,format)+(x.partial&&x.value!=null&&!hidden?" *":"");
+ const signed=v=>(v>0?"+":"")+money(v),signedPct=v=>(v>0?"+":"")+pct(v);
+ const tdv=(v,cls="",tip="")=>'<td class="'+cls+'"'+(tip&&!hidden?' title="'+esc(tip)+'"':"")+'>'+v+'</td>';
+ const tickerCell=g=>{const h=g.representative,q=holdingQuoteKey(h);return '<strong>'+esc(g.ticker)+'</strong>'+(g.money?' <span class="pill holding-money-badge">Money fund</span>':'')+'<small class="quote-time">'+esc(g.currency)+'</small> '+(!g.money&&q?'<button type="button" class="ticker-refresh" data-refresh-ticker="'+esc(q)+'" title="Refresh quote" aria-label="Refresh '+esc(g.ticker)+'">↻</button> ':'')+'<button type="button" class="market-ai-row" data-ai-holding="'+esc(h.symbol)+'" title="Open AI research" aria-label="Research '+esc(g.ticker)+'">✧</button> <button type="button" class="holding-note-icon '+(window.marketHasRowNote?.(h.symbol)?"has-note ":"")+"note-"+(window.marketRowNoteStatus?.(h.symbol)?.kind||"none")+'" data-row-note="'+esc(h.symbol)+'" title="Open research note" aria-label="Note for '+esc(g.ticker)+'">▣</button>'};
+ const head=columns.map(([key,name])=>'<th'+(key!=="ticker"?" class=\"num\"":"")+'><button type="button" class="holdings-sort" data-combined-sort="'+key+'" aria-label="Sort by '+name+'">'+name+(combinedSort.key===key?(combinedSort.direction==="asc"?" ▲":" ▼"):" ⇅")+'</button></th>').join("");
+ const cap=dashboardHoldingsExpanded?matches.length:12;
+ const body=matches.slice(0,cap).map(g=>{
+  const d=g.daily,dp=d.base>0?100*d.change/d.base:null,dayPartial=d.count<d.eligible;
+  return '<tr>'+tdv(tickerCell(g))+tdv(esc(g.accountIds.length+" / "+g.brokers.length)+'<small class="quote-time">acct / brokers</small>',"num",g.labels.join("\n"))+tdv(partial(g.shares,num),"num")+tdv(fmt(g.last,v=>currencyMoney(v,g.currency)),"num",g.last==null?"Broker prices differ or are missing across positions; see Full holdings.":"")+tdv(fmt(g.previous,v=>currencyMoney(v,g.currency)),"num")+tdv(fmt(dp,signedPct)+(dayPartial&&dp!=null&&!hidden?" *":""),"num "+sign(dp))+tdv(fmt(d.count?d.change:null,signed)+(dayPartial&&d.count&&!hidden?" *":""),"num "+sign(d.change))+tdv(partial(g.value),"num")+tdv(fmt(g.weight,pct)+(g.value.partial&&g.weight!=null&&!hidden?" *":""),"num","Estimated holding value divided by total estimated net portfolio equity, including cash; not just search results.")+tdv(partial(g.basis),"num")+tdv(partial(g.pnl,signed),"num "+sign(g.pnl.value))+'</tr>';
+ }).join("");
+ const allMatched=matches.flatMap(g=>g.hs),day=coveredDailyChange(allMatched),sumGroups=k=>{const valid=matches.map(g=>g[k].value).filter(v=>v!=null);return {value:valid.length?valid.reduce((a,b)=>a+b,0):null,partial:matches.some(g=>g[k].partial)}},v=sumGroups("value"),p=sumGroups("pnl"),b=sumGroups("basis"),w=equity>0&&v.value!=null?100*v.value/equity:null;
+ const shares=matches.length===1?partial(matches[0].shares,num):"";
+ const footer=matches.length?'<tfoot><tr>'+tdv("TOTAL")+tdv("")+tdv(shares,"num")+tdv("")+tdv("")+tdv(fmt(day.base>0?100*day.change/day.base:null,signedPct),"num "+sign(day.change))+tdv(fmt(day.count?day.change:null,signed),"num "+sign(day.change))+tdv(partial(v),"num")+tdv(fmt(w,pct)+(v.partial&&w!=null&&!hidden?" *":""),"num")+tdv(partial(b),"num")+tdv(partial(p,signed),"num "+sign(p.value))+'</tr></tfoot>':"";
+ host.innerHTML='<p class="muted" style="font-size:11px;margin:6px 0">Combined across all brokerages and accounts in the selected owner scope. Weight uses total estimated net portfolio equity (including cash). * Partial coverage. Hover account counts for account names.</p>'+(matches.length?'<div class="tablewrap"><table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody>'+footer+'</table></div>':'<div class="empty">No matching combined holdings.</div>');
+ ribbon.replaceChildren();ribbon.hidden=!matches.length;
+ if(matches.length){const caption=document.createElement("span");caption.className="summary-caption";caption.textContent="COMBINED TOTALS · "+matches.length+" securities · "+allMatched.length+" positions";ribbon.append(caption);for(const [name,value] of [["Market value",partial(v)],["Portfolio weight",fmt(w,pct)+(v.partial&&w!=null&&!hidden?" *":"")],["Unrealized P&L",partial(p,signed)]]){const el=document.createElement("span");el.className="summary-item";const l=document.createElement("span");l.className="summary-label";l.textContent=name;const strong=document.createElement("strong");strong.textContent=value;el.append(l,strong);ribbon.append(el)}}
+ counter.textContent=matches.length+" matching securities across "+allMatched.length+" positions"+(matches.length>cap?" · showing first "+cap:"");
+ more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length;
+}
 function renderDashboardHoldings(){
  const host=$("dashboardHoldingsTable"),counter=$("dashboardHoldingsCount"),more=$("dashboardHoldingsMore");
  if(!host)return;
  renderDashboardFilters();
  renderDashboardValue();
+ const toggle=$("dashboardHoldingsCombined");toggle.setAttribute("aria-pressed",String(dashboardCombined));toggle.textContent=dashboardCombined?"By account":"Combined holdings";
+ $("dashboardHoldingsColumns").disabled=dashboardCombined;
+ if(dashboardCombined){renderCombinedHoldings();return}
  const selected=$("dashboardAccountFilter").value,eligible=new Set(accounts().filter(a=>(!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker)&&(!selected||a.id===selected)).map(a=>a.id));
  host.innerHTML=renderHoldingTable(holdings().filter(h=>eligible.has(h.accountId)));
  const query=($("dashboardHoldingsSearch")?.value||"").trim().toLowerCase();
@@ -843,8 +894,10 @@ $("dashboardThemeToggle").onclick=async()=>{
  try{await save()}catch(err){state.dashboardTheme=previous;render();alert("Theme setting could not be saved: "+String(err.message||err))}
 };
 $("dashboardHoldingsSearch").addEventListener("input",()=>{dashboardHoldingsExpanded=false;renderDashboardHoldings()});
-$("dashboardAccountFilter").onchange=()=>{dashboardHoldingsExpanded=false;renderDashboardHoldings()};
+$("dashboardAccountFilter").onchange=()=>{dashboardCombined=false;dashboardHoldingsExpanded=false;renderDashboardHoldings()};
 $("dashboardHoldingsMore").onclick=()=>{dashboardHoldingsExpanded=!dashboardHoldingsExpanded;renderDashboardHoldings()};
+$("dashboardHoldingsCombined").onclick=()=>{dashboardCombined=!dashboardCombined;dashboardHoldingsExpanded=false;if(dashboardCombined){dashboardBroker="";$("dashboardAccountFilter").value="";}renderDashboardHoldings()};
+document.addEventListener("click",e=>{const b=e.target.closest("[data-combined-sort]");if(!b)return;const key=b.dataset.combinedSort;combinedSort=combinedSort.key===key?{key,direction:combinedSort.direction==="asc"?"desc":"asc"}:{key,direction:key==="ticker"?"asc":"desc"};renderDashboardHoldings()});
 $("dashboardHoldingsFull").onclick=()=>{const id=$("dashboardAccountFilter").value;$("holdingsAccountFilter").value=id;render();tab("holdings")};
 $("dashboardHoldingsColumns").onclick=()=>{
  tab("holdings");
