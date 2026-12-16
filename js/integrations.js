@@ -147,7 +147,10 @@ function storeMarketQuote(symbol,q){
  if(symbol.endsWith(".OL")?(q.currency!=="NOK"||!String(q.source).startsWith("EODHD")):q.currency&&q.currency!=="USD")return false;
  const previous=state.marketQuotes[symbol];
  if(previous?.asof&&Date.parse(previous.asof)>Date.parse(q.asof))return false;
- state.marketQuotes[symbol]={price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,totalVolume:q.totalVolume??null,providerSymbol:q.providerSymbol||null,currency:q.currency||"USD",open:q.open??null,high:q.high??null,low:q.low??null,fetchedAt:new Date().toISOString()};
+ const low=Number(q.week52Low),high=Number(q.week52High),currency=q.currency||"USD",source=q.source||"Finnhub";
+ const range52=low>0&&high>=low&&Number.isFinite(high)?{low,high,currency,source,asof:new Date().toISOString()}:previous?.range52;
+ state.marketQuotes[symbol]={range52:range52||null,price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,totalVolume:q.totalVolume??null,providerSymbol:q.providerSymbol||null,currency:q.currency||"USD",open:q.open??null,high:q.high??null,low:q.low??null,fetchedAt:new Date().toISOString()};
+ try{if(typeof recordPortfolioQuoteAlerts==="function")recordPortfolioQuoteAlerts(symbol,{...q,currency,source},previous?.range52,low>0&&high>=low&&Number.isFinite(high)?range52:null)}catch(e){console.warn("Portfolio alerts:",e)}
  return true;
 }
 const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
@@ -169,7 +172,7 @@ async function schwabBatchDetailed(symbols){
   if(q.currency&&q.currency!=="USD")return fail("Schwab: unexpected currency");
   if(!(Number(q.lastPrice)>0))return fail("Schwab: no positive last price");
   if(!marketQuoteAgeOK(q.tradeTime))return fail("Schwab: stale or invalid trade timestamp ("+String(q.tradeTime||"missing")+")");
-  return {symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,source:"Charles Schwab",currency:"USD",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000};
+  return {symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,week52Low:q.week52Low,week52High:q.week52High,source:"Charles Schwab",currency:"USD",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000};
  });
 }
 async function schwabBatch(symbols){return (await schwabBatchDetailed(symbols)).filter(q=>q.ok);}
@@ -348,7 +351,7 @@ window.marketRefreshWatchlistQuotes=async input=>{
      }
     }
     if(!v||!(Number(v.week52Low)>0&&Number(v.week52High)>=Number(v.week52Low))||!(Number(v.annualDividend)>0||Number(v.dividendYieldPct)>0))missing.push(symbol);
-    let q=v?{price:v.lastPrice,previousClose:v.previousClose,asof:v.tradeTime,source:"Charles Schwab",quoteTime:v.quoteTime,realtime:v.realtime,totalVolume:v.totalVolume,open:v.open,high:v.high,low:v.low}:null;
+    let q=v?{price:v.lastPrice,previousClose:v.previousClose,asof:v.tradeTime,source:"Charles Schwab",quoteTime:v.quoteTime,realtime:v.realtime,totalVolume:v.totalVolume,open:v.open,high:v.high,low:v.low,week52Low:v.week52Low,week52High:v.week52High,currency:v.currency||"USD"}:null;
     const valid=q=>q&&Number(q.price)>0&&marketQuoteAgeOK(q.asof);
     if(!valid(q)){try{q=await fallbackQuote(symbol)}catch(_){q=null}}
     if(valid(q)){storeMarketQuote(symbol,q);good++}else failed++;
