@@ -315,12 +315,12 @@ window.marketSchwabBatch=schwabBatch;
 let watchlistRefreshing=false;
 window.marketRefreshWatchlistQuotes=async input=>{
  if(watchlistRefreshing||busy||singleRefreshing)return {message:"Another quote refresh is running."};
- const allTargets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}(?::[A-Z0-9]{4})?$/.test(s)).slice(0,20);
+ const allTargets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}(?::[A-Z0-9]{4})?$/.test(s));
  const targets=allTargets.filter(s=>!s.includes(":")&&!eodSymbol(s)),international=allTargets.filter(s=>s.includes(":")),eodTargets=allTargets.filter(s=>!s.includes(":")&&eodSymbol(s));
  watchlistRefreshing=true;let good=0,details=0,failed=0,schwabError=null;const missing=[],diagnostics=[];
  try{
   // Qualified symbols are Schwab-only diagnostics, never USD portfolio quotes.
-  if(eodTargets.length){try{for(const q of await eodBatch(eodTargets)){if(q.ok&&storeMarketQuote(q.symbol,q))good++;else{failed++;diagnostics.push(q.symbol+": "+(q.error||"Quote stale or invalid"))}}}catch(e){failed+=eodTargets.length;diagnostics.push("EODHD: "+e.message)}}
+  for(let i=0;i<eodTargets.length;i+=20){const chunk=eodTargets.slice(i,i+20);try{for(const q of await eodBatch(chunk)){if(q.ok&&storeMarketQuote(q.symbol,q))good++;else{failed++;diagnostics.push(q.symbol+": "+(q.error||"Quote stale or invalid"))}}}catch(e){failed+=chunk.length;diagnostics.push("EODHD: "+e.message)}}
   for(const symbol of international){
    try{
     const response=await fetch(schwabOrigin+"/api/schwab/quotes?fundamentals=true&symbols="+encodeURIComponent(symbol),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
