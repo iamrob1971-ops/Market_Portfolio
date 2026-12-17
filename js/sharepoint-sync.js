@@ -52,8 +52,9 @@ async function sync(direction){
 }
 
  // Curated ticker note synchronization. Immutable revisions; no automatic chat upload.
- const rowNote=t=>t?.topicType==="security"&&t.archived===true&&t.title===t.topicKey+" — Row note";
- const rowField=f=>f.TopicType==="security"&&f.IsArchived===true&&f.Title===f.TopicKey+" — Row note"&&!f.IsDeleted;
+ const noteTopic=(type,key)=>type==="security"||type==="portfolio"&&typeof key==="string"&&key.startsWith("BROKER_SCOPE:");
+ const rowNote=t=>!!t&&noteTopic(t.topicType,t.topicKey)&&t.archived===true&&t.title===t.topicKey+" — Row note";
+ const rowField=f=>noteTopic(f.TopicType,f.TopicKey)&&f.IsArchived===true&&f.Title===f.TopicKey+" — Row note"&&!f.IsDeleted;
  function sessionQueue(){return Array.isArray(state.researchSessionSyncQueue)?state.researchSessionSyncQueue:[];}
  function promptQueue(){return Array.isArray(state.researchPromptSyncQueue)?state.researchPromptSyncQueue:[];}
  let noteRunning=false,noteRequested=false,noteTimer=null,noteAttempts=0,noteStatus="Not synchronized yet.",noteReady=false,noteError=false,noteBlocked=new Set();
@@ -98,11 +99,11 @@ async function sync(direction){
     // Detect independently created newer revisions; keep both histories intact and report.
     for(const p of pending){const t=localThreads.find(t=>t.threadId===p.threadId),m=t?.messages?.find(m=>m.messageId===p.messageId);if(!m||m.includedPosition||!t){completed.add(p.messageId);continue;}
      if(m.model==="market-note-revision-deleted-v1")continue;
-     const others=[...remoteM.values()].filter(f=>f.Model!=="market-note-revision-deleted-v1"&&!f.IsDeleted&&!f.IncludedPosition&&f.MessageRole==="note"&&rowField(remoteT.get(f.ThreadId)||{})&&remoteT.get(f.ThreadId).TopicKey===t.topicKey&&!approved.has(f.MessageId)&&!known.has(f.MessageId));
+     const others=[...remoteM.values()].filter(f=>f.Model!=="market-note-revision-deleted-v1"&&!f.IsDeleted&&!f.IncludedPosition&&f.MessageRole==="note"&&rowField(remoteT.get(f.ThreadId)||{})&&remoteT.get(f.ThreadId).TopicKey===t.topicKey&&remoteT.get(f.ThreadId).TopicType===t.topicType&&!approved.has(f.MessageId)&&!known.has(f.MessageId));
      if(others.some(f=>f.MessageId!==p.baseId&&Date.parse(f.CreatedAt)>=Date.parse(p.baseDate||m.createdAt))){blocked.add(p.messageId);conflicts++;}
     }
     for(const p of pending){if(blocked.has(p.messageId)||completed.has(p.messageId))continue;const t=localThreads.find(t=>t.threadId===p.threadId),m=t?.messages?.find(m=>m.messageId===p.messageId);if(!m||!t)continue;
-     let rt=remoteT.get(t.threadId);if(rt&&(!rowField(rt)||rt.TopicKey!==t.topicKey))throw Error("Remote ticker thread identity differs; no overwrite performed.");
+     let rt=remoteT.get(t.threadId);if(rt&&(!rowField(rt)||rt.TopicKey!==t.topicKey||rt.TopicType!==t.topicType))throw Error("Remote ticker thread identity differs; no overwrite performed.");
      if(!rt){const fields=threadFields(t);rt=await insertVerified(api,T,fields);remoteT.set(t.threadId,rt);}
      const fields=messageFields(t,m,t.messages.indexOf(m)),rm=remoteM.get(m.messageId);
      if(rm){if(rm.IsDeleted||rm.ThreadId!==t.threadId||rm.MessageRole!=="note"||rm.IncludedPosition||String(rm.MessageText??"")!==fields.MessageText||comparable(rm.Model)!==comparable(fields.Model)){conflicts++;blocked.add(m.messageId);continue;}}
@@ -115,8 +116,8 @@ async function sync(direction){
     for(const f of remoteT.values()){if(!rowField(f)||!valid(f.TopicKey))continue;
      const revisions=[...remoteM.values()].filter(m=>m.ThreadId===f.ThreadId&&m.MessageRole==="note"&&!m.IsDeleted&&!m.IncludedPosition&&valid(m.MessageId));
      if(!revisions.length)continue;let t=byId.get(f.ThreadId);
-     if(t&&(!rowNote(t)||t.topicKey!==f.TopicKey)){conflicts++;continue;}
-     if(!t){t={threadId:f.ThreadId,topicType:"security",topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),archived:true,revision:f.Revision||1,tierPreference:"local",messages:[]};threads.push(t);byId.set(t.threadId,t);}
+     if(t&&(!rowNote(t)||t.topicKey!==f.TopicKey||t.topicType!==f.TopicType)){conflicts++;continue;}
+     if(!t){t={threadId:f.ThreadId,topicType:f.TopicType,topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),archived:true,revision:f.Revision||1,tierPreference:"local",messages:[]};threads.push(t);byId.set(t.threadId,t);}
      for(const m of revisions){const existing=(t.messages||[]).find(x=>x.messageId===m.MessageId);if(existing&&(existing.content!==String(m.MessageText??"")||comparable(existing.model)!==comparable(m.Model))){conflicts++;known.delete(m.MessageId);continue;}if(!existing){t.messages.push(rowRevision(m));downloaded++;}known.add(m.MessageId);}
     }
     const doneSessions=new Set(),knownSessions=new Set(state.researchSessionCloudIds||[]);for(const id of sessionQueue().slice()){const t=(state.aiThreads||[]).find(x=>x.threadId===id&&x.pinned&&!rowNote(x));if(!t){doneSessions.add(id);continue;}if(t.messages.some(m=>m.includedPosition)){conflicts++;continue;}const tf=threadFields(t),rt=remoteT.get(id);if(rt&&(!rt.IsPinned||rt.IsDeleted||rt.TopicKey!==t.topicKey)){conflicts++;continue;}if(!rt){remoteT.set(id,await insertVerified(api,T,tf));}let ok=true;for(const [i,m] of t.messages.entries()){const mf=messageFields(t,m,i),rm=remoteM.get(m.messageId);if(rm){if(rm.IsDeleted||rm.ThreadId!==id||rm.MessageText!==mf.MessageText){ok=false;conflicts++;}}else{remoteM.set(m.messageId,await insertVerified(api,M,mf));}}if(ok){doneSessions.add(id);knownSessions.add(id);}}for(const f of remoteT.values()){if(!f.IsPinned||f.IsDeleted||rowField(f)||!["security","portfolio","market"].includes(f.TopicType))continue;const ms=[...remoteM.values()].filter(m=>m.ThreadId===f.ThreadId&&!m.IsDeleted&&!m.IncludedPosition&&["user","assistant","note"].includes(m.MessageRole)).sort((a,b)=>Number(a.SequenceNo)-Number(b.SequenceNo));if(!ms.length||ms.length<Number(f.MessageCount||0))continue;let t=byId.get(f.ThreadId);if(!t){t={threadId:f.ThreadId,topicType:f.TopicType,topicKey:f.TopicKey,title:f.Title,ownerScope:"mine",createdAt:date(f.CreatedAt)||stamp(),updatedAt:date(f.UpdatedAt)||stamp(),forkedFrom:f.ForkedFrom||undefined,pinned:true,archived:!!f.IsArchived,revision:f.Revision||1,tierPreference:f.Tier||"local",messages:[]};threads.push(t);byId.set(t.threadId,t);}for(const m of ms){if(!t.messages.some(x=>x.messageId===m.MessageId))t.messages.push({...rowRevision(m),role:m.MessageRole,status:m.MessageStatus});}knownSessions.add(f.ThreadId);}state.researchSessionCloudIds=[...knownSessions];state.researchSessionSyncQueue=sessionQueue().filter(id=>!doneSessions.has(id));
@@ -124,8 +125,8 @@ async function sync(direction){
     noteBlocked=blocked;state.aiThreads=threads;state.tickerNoteCloudIds=[...known];state.tickerNoteSyncQueue=noteQueue().filter(p=>!completed.has(p.messageId));
     await save();window.dispatchEvent(new Event("market-portfolio-sync-complete"));
    });
-   noteAttempts=0;noteError=false;noteNotify((conflicts?"Review concurrent or differing revisions in History; "+conflicts+" conflict(s), no existing records overwritten. ":"Ticker notes synchronized. ")+synced+" uploaded · "+downloaded+" retrieved · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");
-  }catch(e){needsRetry=/Another SharePoint operation|Restoring Microsoft session|HTTP (429|502|503|504)\b|Failed to fetch|NetworkError/i.test(e.message);noteError=!needsRetry;noteNotify("Ticker notes retained locally. "+e.message+" · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");}
+   noteAttempts=0;noteError=false;noteNotify((conflicts?"Review concurrent or differing revisions in History; "+conflicts+" conflict(s), no existing records overwritten. ":"Research notes synchronized. ")+synced+" uploaded · "+downloaded+" retrieved · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");
+  }catch(e){needsRetry=/Another SharePoint operation|Restoring Microsoft session|HTTP (429|502|503|504)\b|Failed to fetch|NetworkError/i.test(e.message);noteError=!needsRetry;noteNotify("Research notes retained locally. "+e.message+" · "+noteQueue().length+" note revisions · "+promptQueue().length+" prompts · "+sessionQueue().length+" sessions pending.");}
   finally{noteRunning=false;if(noteRequested){noteRequested=false;scheduleNotes(500);}else if(needsRetry&&noteAttempts++<6){const delay=1500+noteAttempts*1000;noteNotify(noteStatus+" Automatic retry "+noteAttempts+" of 6 scheduled.");scheduleNotes(delay);}}
  }
  window.marketTickerNoteSync={
@@ -146,7 +147,7 @@ async function sync(direction){
  };
  window.addEventListener("market-sp-connected",()=>{if(!noteReady&&window.marketPortfolioLocalReady&&db)noteReady=true;if(noteReady){noteAttempts=0;noteNotify("Local database ready · Microsoft connected. Automatic synchronization scheduled. "+pendingSummary());if(noteRunning)noteRequested=true;else scheduleNotes(4500);}});
  window.addEventListener("online",()=>{if(noteReady&&db&&(noteQueue().length||promptQueue().length||sessionQueue().length))retryNotes();});
- window.addEventListener("market-sp-disconnected",()=>noteNotify("Microsoft disconnected; ticker notes remain local."));
+ window.addEventListener("market-sp-disconnected",()=>noteNotify("Microsoft disconnected; research notes remain local."));
  $("spTickerNoteRetry").onclick=retryNotes;
  if(window.marketPortfolioLocalReady&&db)window.marketTickerNoteSync.localReady();
 
