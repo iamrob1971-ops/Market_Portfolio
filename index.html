@@ -181,7 +181,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
   </section>
  <div class="dashboard-ticker-strip" id="dashboardMarketStrip" aria-label="Market indexes and commodities"></div>
  <div class="dashboard-hero">
-  <div class="dashboard-value"><div class="dashboard-value-top"><span class="dashboard-eyebrow" id="dashboardValueScope">ESTIMATED PORTFOLIO VALUE</span><button type="button" id="dashboardPrivacyToggle" class="dashboard-icon-btn" aria-pressed="false">◉ Hide balances</button></div><div class="dashboard-big-number" id="dashboardHeadlineValue">—</div><div id="dashboardHeadlineMove" class="dashboard-movement"></div><small class="dashboard-fineprint">Market-adjusted estimate · not an official brokerage balance</small><div id="dashboardCheckpointTrend" class="dashboard-checkpoint-trend" aria-label="Saved checkpoint history"></div></div>
+  <div class="dashboard-value"><div class="dashboard-value-top"><span class="dashboard-eyebrow" id="dashboardValueScope">ESTIMATED PORTFOLIO VALUE</span><button type="button" id="dashboardPrivacyToggle" class="dashboard-icon-btn" aria-pressed="false">◉ Hide balances</button></div><div class="dashboard-big-number" id="dashboardHeadlineValue">—</div><div id="dashboardHeadlineMove" class="dashboard-movement"></div><small id="dashboardSnapshotReference" class="dashboard-fineprint" style="margin-top:4px"></small><small class="dashboard-fineprint">Market-adjusted estimate · not an official brokerage balance</small><div id="dashboardCheckpointTrend" class="dashboard-checkpoint-trend" aria-label="Saved checkpoint history"></div></div>
   <div class="dashboard-kpi-grid" id="metrics"></div>
  </div>
  <div class="card dashboard-holdings-card">
@@ -789,6 +789,24 @@ function dailyChangeMarkup(rows){
  const partial=d.count<d.eligible;
  return '<span class="'+tone+'" title="'+d.count+' of '+d.eligible+' eligible holdings covered">'+(d.change>0?"+":"")+money(d.change)+' <small style="font-size:11px;white-space:nowrap">('+(d.change>0?"+":"")+pct(d.change/d.base*100)+')'+(partial?' *':'')+'</small></span>';
 }
+// Distinguish snapshot timestamps from retrieval timestamps; never invent a common baseline.
+function dashboardSnapshotReference(accs){
+ const buckets={asOf:[],positions:[],retrieved:[]};let manual=0,unknown=0;
+ const valid=v=>typeof v==="string"&&v.trim()&&Number.isFinite(Date.parse(v));
+ for(const a of accs){
+  const c=a.connected;
+  if(!["snaptrade","schwab"].includes(c?.provider)){manual++;continue}
+  if(valid(c.asOf)&&!(valid(c.syncedAt)&&Date.parse(c.asOf)===Date.parse(c.syncedAt)))buckets.asOf.push(c.asOf);
+  else if(valid(c.positionsAsOf)&&!(valid(c.syncedAt)&&Date.parse(c.positionsAsOf)===Date.parse(c.syncedAt)))buckets.positions.push(c.positionsAsOf);
+  else if(valid(c.syncedAt))buckets.retrieved.push(c.syncedAt);
+  else unknown++;
+ }
+ const format=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)?v:new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"}).format(new Date(v));
+ const describe=(name,values)=>{if(!values.length)return "";const sorted=[...new Set(values)].sort((a,b)=>Date.parse(a)-Date.parse(b));return name+": "+format(sorted[0])+(Date.parse(sorted.at(-1))!==Date.parse(sorted[0])?" – "+format(sorted.at(-1)):"")};
+ const parts=[describe("Snapshot reference",buckets.asOf),describe("Positions as of",buckets.positions),describe("Retrieved (as-of unverified)",buckets.retrieved),unknown?unknown+" connected account"+(unknown===1?"":"s")+" without a dated snapshot":"",manual?manual+" manual account"+(manual===1?"":"s")+" (no broker snapshot)":""];
+
+ return {text:parts.filter(Boolean).join(" · ")||"No brokerage snapshot available",manual,connected:accs.length-manual};
+}
 function renderDashboardValue(){
  const selected=$("dashboardAccountFilter")?.value||"";
  const acc=accounts().filter(a=>(!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker)&&(!selected||a.id===selected));
@@ -798,13 +816,16 @@ function renderDashboardValue(){
  const dailySummary=dailyChangeMarkup(hs);
  const estimate=marketEstimate(acc);
  const estimatedPnl=hs.filter(h=>estimatedProfit(h)!=null).reduce((sum,h)=>sum+estimatedProfit(h),0);const incompletePnl=hs.some(h=>estimatedProfit(h)==null);
- const estimateChange=estimate.estimated-t.total,coverage=estimate.eligible?100*estimate.covered/estimate.eligible:0;
+ const snapshot=dashboardSnapshotReference(acc),estimateChange=estimate.estimated-t.total,coverage=estimate.eligible?100*estimate.covered/estimate.eligible:0;
  $("dashboardHeadlineValue").textContent=state.dashboardPrivacyHidden?"****":money(estimate.estimated);
- $("dashboardHeadlineMove").innerHTML=state.dashboardPrivacyHidden?"****":'<span class="'+(estimateChange>=0?"positive":"negative")+'">'+(estimateChange>=0?"+":"")+money(estimateChange)+'</span> market adjustment <small style="font-weight:400;color:var(--dash-sub)"> · '+pct(coverage)+' quote coverage'+(hs.some(h=>h.brokerPriceMissing)?' · missing broker baseline excluded':'')+(hs.some(foreignHolding)?' · foreign estimates use saved FX':'')+'</small>';
+ $("dashboardHeadlineMove").innerHTML=state.dashboardPrivacyHidden?"****":'<span class="'+(estimateChange>=0?"positive":"negative")+'">'+(estimateChange>=0?"+":"")+money(estimateChange)+'</span> '+(snapshot.manual?"change since recorded values":"change since brokerage snapshot")+' <small style="font-weight:400;color:var(--dash-sub)"> · '+pct(coverage)+' quote coverage'+(hs.some(h=>h.brokerPriceMissing)?' · missing broker baseline excluded':'')+(hs.some(foreignHolding)?' · foreign estimates use saved FX':'')+'</small>';
+ $("dashboardSnapshotReference").textContent=snapshot.text;
+ $("dashboardHeadlineMove").title="Difference between estimated account value and the last reported brokerage or recorded account value; not necessarily today’s movement.";
+ $("dashboardSnapshotReference").title="Provider snapshot/position timestamp when available. Retrieval time is shown separately when the actual as-of time is unverified. Multiple accounts may have different dates.";
  const metricItems=[
   ["Last Reported",money(t.total)],
   [incompletePnl?"Est. Unrealized P&L (partial)":hs.some(foreignHolding)?"Est. P&L (USD equiv.)":"Est. Unrealized P&L",'<span class="'+(estimatedPnl>=0?"positive":"negative")+'">'+money(estimatedPnl)+'</span>'],
-  ["Covered Daily Change",dailySummary],
+  ["Today’s Market Change",dailySummary],
   ["Cash available (est.)",(()=>{const d=dashboardAvailableCash(acc);return d.value==null?"—":money(d.value)+(d.partial?" *":"")})()],
   ["Projected Annual Income",(()=>{const d=window.marketIncomeProjection?.dashboardTotals(acc);return d?.value==null?"—":money(d.value)+(d.partial?" *":"")})()],
   ["Pending Adjustment",money(t.pending)]
