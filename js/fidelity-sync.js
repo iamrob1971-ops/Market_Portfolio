@@ -90,13 +90,25 @@ diagnosticButton.addEventListener("click",()=>{
 });
 // Report only the failed field(s), row and security label. Never log account IDs,
  // share counts, prices, or the raw provider payload; keep the original rejection rule.
+// Standard US listed equity option symbols only. Adjusted/nonstandard deliverables
+// require an explicit multiplier and are not silently treated as standard.
+function fidelityOption(p){
+ const symbol=text(p?.symbol).toUpperCase();
+ if(text(p?.kind).toLowerCase()!=="option")return null;
+ const m=/^([A-Z]{1,6})\s*(\d{6})([CP])(\d{8})$/.exec(symbol);
+ if(!m)return null;
+ return {underlying:m[1],expiration:"20"+m[2].slice(0,2)+"-"+m[2].slice(2,4)+"-"+m[2].slice(4,6),right:m[3]==="P"?"Put":"Call",strike:Number(m[4])/1000,multiplier:100};
+}
 function fidelityPositionIssues(p){
  if(!p||typeof p!=="object")return ["position record missing or malformed"];
  const symbol=text(p.symbol).toUpperCase(),units=checkedMoney(p.units),price=checkedMoney(p.price),currency=text(p.currency||"USD");
- const issues=[];
+ const issues=[],option=fidelityOption(p),isOption=text(p.kind).toLowerCase()==="option";
+ if(isOption&&!option)issues.push("nonstandard option contract (multiplier unverified)");
+ if(option&&(!Number.isInteger(units)||units===0))issues.push("invalid option contract quantity");
+ if(option&&p.cashEquivalent===true)issues.push("option unexpectedly flagged as cash");
  if(!symbol)issues.push("missing ticker symbol");
  if(units===null)issues.push("missing or invalid share quantity");
- else if(units<0)issues.push("negative share quantity (unsupported)");
+ else if(units<0&&!option)issues.push("negative share quantity (unsupported)");
  if(price===null)issues.push("missing or invalid market price");
  else if(price<0)issues.push("negative market price (unsupported)");
  if(currency!=="USD")issues.push("unsupported currency ("+currency.slice(0,12)+")");
@@ -139,15 +151,16 @@ function prepare(payload){
    const positionId="snaptrade:"+id+":"+key+":"+occurrence;
    if(positionIds.has(positionId))throw Error("Duplicate provider position identity in "+name);
    positionIds.add(positionId);
-   const isMoney=p.cashEquivalent===true||["SPAXX","FDRXX"].includes(symbol);
-   const marketValue=units*price;
-   const totalBasis=basisUnit===null?null:units*basisUnit;
+   const option=fidelityOption(p),multiplier=option?.multiplier||1;
+   const isMoney=!option&&(p.cashEquivalent===true||["SPAXX","FDRXX"].includes(symbol));
+   const marketValue=units*price*multiplier;
+   const totalBasis=basisUnit===null||(option&&basisUnit<0)?null:units*basisUnit*multiplier;
    if(totalBasis===null)basisMissing++;
    positionTotal+=marketValue;
    if(isMoney)moneyMarketValue+=marketValue;
    positions.push({id:positionId,accountId:"snaptrade:"+id,providerPositionKey:key,
     instrumentId:instrumentId||null,symbol,description:text(p.description),quantity:units,
-    price,marketValue,kind:isMoney?"money":"security",basis:totalBasis,
+    price,marketValue,kind:option?"option":isMoney?"money":"security",basis:totalBasis,...(option?{option}:{}),
     currency:"USD",quoteSource:"SnapTrade / Fidelity",quoteAsOf:a.positionsAsOf||balance.asOf||payload.retrievedAt,
     source:"snaptrade",basketId:null});
   }
@@ -232,10 +245,12 @@ async function receiveSnapshot(payload){
   const previous=state.accounts.filter(isFidelity);
   const sum=converted.reduce((n,a)=>n+a.connected.reportedEquity,0);
   const rows=converted.map(a=>a.name+" - "+fmtMoney(a.connected.reportedEquity)+" ("+a.positions.length+" positions)").join("\n");
+  const opts=converted.flatMap(a=>a.positions.filter(h=>h.kind==="option"));
+  const optionReview=opts.length?"\n\nOPTION REVIEW · assumed standard 100-share contracts. Premiums quoted per share. Compare signed market values with Fidelity; cancel if any contract has an adjusted deliverable or mismatched quantity/value.\n"+opts.map(h=>h.symbol+" · "+h.quantity+" contracts @ "+fmtMoney(h.price)+" · market value "+fmtMoney(h.marketValue)).join("\n")+"\n":"";
   const ok=confirm("REPLACE / REFRESH Fidelity records in this browser?\n\n"+rows+
    "\n\n"+converted.length+" connected accounts; reported equity "+fmtMoney(sum)+
    "\nRefresh "+previous.length+" existing Fidelity account records, replacing old Fidelity holdings/cash/adjustments. Local dividend profiles on matching connected positions are retained."+
-   "\nAll other brokerages stay unchanged. No extra backup will be created.\n\nConfirm only if ALL accounts above are Fidelity.");
+   optionReview+"\nAll other brokerages stay unchanged. No extra backup will be created.\n\nConfirm only if ALL accounts above are Fidelity.");
   if(!ok){showStatus("Replacement canceled. Nothing changed.");return}
   const built=buildReplacement(converted);
   const old=state;
