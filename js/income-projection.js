@@ -116,7 +116,7 @@
  const records=[],missing=[],zero=[];
  for(const h of s.holdings||[]){
   const a=(s.accounts||[]).find(a=>a.id===h.accountId);
-  if(!a||!(Number(h.quantity)>0)||!sym(h))continue;
+  if(!a||h.kind==="option"||!(Number(h.quantity)>0)||!sym(h))continue;
   const ticker=sym(h),currency=cur(h),q=Number(h.quantity);
   const p=(s.dividends||[]).find(p=>p.holdingId===h.id);
   const f=currency==="USD"&&!/\.(OL|XOSE)$/.test(ticker)?(s.incomeProjectionRates?.[ticker]||s.watchlistFundamentals?.[ticker]):null;
