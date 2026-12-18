@@ -88,10 +88,37 @@ diagnosticButton.addEventListener("click",()=>{
  const win=window.open(AZURE_ORIGIN+"/api/brokerage/fidelity","marketPortfolioFidelityDiagnostic");
  if(!win)showStatus("Allow pop-ups to open the secure diagnostic viewer.");
 });
+// Report only the failed field(s), row and security label. Never log account IDs,
+ // share counts, prices, or the raw provider payload; keep the original rejection rule.
+function fidelityPositionIssues(p){
+ if(!p||typeof p!=="object")return ["position record missing or malformed"];
+ const symbol=text(p.symbol).toUpperCase(),units=checkedMoney(p.units),price=checkedMoney(p.price),currency=text(p.currency||"USD");
+ const issues=[];
+ if(!symbol)issues.push("missing ticker symbol");
+ if(units===null)issues.push("missing or invalid share quantity");
+ else if(units<0)issues.push("negative share quantity (unsupported)");
+ if(price===null)issues.push("missing or invalid market price");
+ else if(price<0)issues.push("negative market price (unsupported)");
+ if(currency!=="USD")issues.push("unsupported currency ("+currency.slice(0,12)+")");
+ return issues;
+}
+function fidelityPositionDiagnostic(accounts){
+ const problems=[];
+ for(const a of accounts){
+  if(!Array.isArray(a?.positions))continue;
+  a.positions.forEach((p,index)=>{const issues=fidelityPositionIssues(p);if(!issues.length)return;
+   const name=text(a.name).slice(0,100)||"Unnamed account",symbol=text(p?.symbol).toUpperCase().slice(0,35),description=text(p?.description).slice(0,80),identifier=symbol||description||"Unknown security";
+   problems.push(name+" · "+identifier+" (position "+(index+1)+"): "+issues.join(", "));
+  });
+ }
+ return problems;
+}
 function prepare(payload){
  if(!payload||payload.source!=="SnapTrade Commercial Test / Fidelity"||!Array.isArray(payload.accounts))throw Error("Unexpected brokerage preview format.");
  if(payload.accounts.length!==payload.investmentAccountCount||payload.accounts.length===0)throw Error("Incomplete account list. No records changed.");
  if(payload.accounts.length!==5)throw Error("Expected 5 connected Fidelity accounts, received "+payload.accounts.length+". Review connection scope before replacing records.");
+ const problems=fidelityPositionDiagnostic(payload.accounts);
+ if(problems.length)throw Error(problems.length+" position"+(problems.length===1?"":"s")+" failed validation: "+problems.slice(0,8).join("; ")+(problems.length>8?" · "+(problems.length-8)+" additional invalid positions":"")+". No records changed.");
  const ids=new Set(),converted=[];
  for(const a of payload.accounts){
   const id=text(a.id),name=text(a.name),balance=a.balances;
@@ -104,7 +131,7 @@ function prepare(payload){
   for(const p of a.positions){
    const symbol=text(p.symbol).toUpperCase(),units=checkedMoney(p.units),price=checkedMoney(p.price);
    const pc=text(p.currency||"USD");
-   if(!symbol||units===null||units<0||price===null||price<0||pc!=="USD")throw Error("Missing or unsupported position data for "+name+". No records changed.");
+   if(fidelityPositionIssues(p).length)throw Error("Position validation failed for "+name+" · "+symbol+": "+fidelityPositionIssues(p).join(", ")+". No records changed.");
    const basisUnit=checkedMoney(p.costBasisPerUnit);
    const instrumentId=text(p.instrumentId);
    const key=instrumentId||symbol;
