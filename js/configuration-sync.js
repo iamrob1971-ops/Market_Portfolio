@@ -1,4 +1,4 @@
-/* Account metadata and watchlist configuration; no positions, balances or credentials. */
+/* Account configuration and user-approved supplemental holdings; no brokerage snapshots, balances or credentials. */
 (function mount(accountKey){
  "use strict";
  const host=document.getElementById("accounts"),sp=document.getElementById("sharepoint-connection");
@@ -10,6 +10,12 @@
  const card=sp.firstElementChild,conflictPanel=document.createElement("div"),retryButton=document.createElement("button");retryButton.type="button";retryButton.className="btn secondary";retryButton.textContent="Retry configuration sync";retryButton.onclick=()=>void sync();conflictPanel.hidden=true;card.append(spStatus,retryButton,conflictPanel,seed);
  let localReady=false,remote=new Map(),initialized=false,loaded=false,tail=Promise.resolve(),conflicts=new Set(),seeding=false,syncFlight=null,lastSyncFinished=0,focusTimer=null;
  const stamp=()=>new Date().toISOString(),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const supplementalKey="settings:supplemental-holdings-v1";
+ const supplementalData=()=>({records:JSON.parse(JSON.stringify(state.supplementalHoldings||[]))});
+ const validSupplemental=d=>window.marketSupplemental?.validData(d)===true;
+ function markSupplemental(){return !conflicts.has(supplementalKey)&&mark(supplementalKey,"Preference",supplementalData());}
+ function supplementalStatus(){return conflicts.has(supplementalKey)?"Supplemental holdings conflict · resolve in SharePoint tab.":pending()[supplementalKey]?"Supplemental holdings saved locally · SharePoint sync pending.":connected()&&remote.has(supplementalKey)?"Supplemental holdings synchronized to SharePoint.":"Supplemental holdings saved locally; synchronize when connected.";}
+ function supplementalMessage(){window.dispatchEvent(new Event("market-supplemental-sync"));}
  const focusKey="settings:focus-accounts-v1",watchKey="settings:watchlists-v1",defaultGroups=()=>[{id:"focus",name:"Focus",symbols:[]}];
  const watchData=()=>({groups:JSON.parse(JSON.stringify(state.focusGroups||defaultGroups())),columns:Array.isArray(state.watchlistColumns)?[...state.watchlistColumns]:null});
  const meaningful=d=>d.groups.some(g=>g.symbols.length||g.name!=="Focus")||d.groups.length!==1||d.columns!==null;
@@ -36,10 +42,10 @@
  const pending=()=>state.configSyncPending??={};
  const bases=()=>state.configSyncBases??={};
  const connected=()=>window.MarketSharePoint?.isConnected();
- function message(s){status.textContent=spStatus.textContent=s;drawConflicts();}
+ function message(s){status.textContent=spStatus.textContent=s;drawConflicts();supplementalMessage();}
  function describe(){const n=Object.keys(pending()).length;return n?"Configuration: "+n+" local change(s) not synchronized"+(conflicts.size?" · "+conflicts.size+" conflict(s); review the choices in SharePoint tab.":"."):"Account configuration synced to SharePoint.";}
- function conflictName(k,p,r){if(k===watchKey)return "Watchlists";if(k===focusKey)return "Fab 6 selections";if(p?.type==="Owner")return "Owner: "+(r?.data.name||p.data.name);if(p?.type==="Account")return "Account: "+(r?.data.nickname||p.data.nickname);return "Configuration";}
- function summary(k,d){if(!d)return "No saved record";if(k===watchKey)return d.groups.length+" groups, "+new Set(d.groups.flatMap(g=>g.symbols)).size+" securities";if(k===focusKey)return d.keys.length+" selected accounts, sort: "+d.sort;if("nickname" in d)return d.nickname+" · "+d.accountType+" · "+(state.owners.find(o=>o.id===d.ownerId)?.name||"owner not yet loaded");if("name" in d)return d.name+(d.primary?" · primary":" · secondary");return "Saved configuration";}
+ function conflictName(k,p,r){if(k===supplementalKey)return "Supplemental holdings";if(k===watchKey)return "Watchlists";if(k===focusKey)return "Fab 6 selections";if(p?.type==="Owner")return "Owner: "+(r?.data.name||p.data.name);if(p?.type==="Account")return "Account: "+(r?.data.nickname||p.data.nickname);return "Configuration";}
+ function summary(k,d){if(!d)return "No saved record";if(k===supplementalKey)return d.records.map(r=>r.symbol+" ("+r.quantity+" shares)").join(", ")||"No supplemental holdings";if(k===watchKey)return d.groups.length+" groups, "+new Set(d.groups.flatMap(g=>g.symbols)).size+" securities";if(k===focusKey)return d.keys.length+" selected accounts, sort: "+d.sort;if("nickname" in d)return d.nickname+" · "+d.accountType+" · "+(state.owners.find(o=>o.id===d.ownerId)?.name||"owner not yet loaded");if("name" in d)return d.name+(d.primary?" · primary":" · secondary");return "Saved configuration";}
  function drawConflicts(){conflictPanel.replaceChildren();conflictPanel.hidden=!localReady||!conflicts.size;if(conflictPanel.hidden)return;const heading=document.createElement("h3");heading.textContent="Configuration conflicts — neither version overwritten";conflictPanel.append(heading);for(const k of conflicts){const p=pending()[k],r=remote.get(k);if(!p)continue;const row=document.createElement("div");row.className="note";row.style.margin="8px 0";const label=document.createElement("strong");label.textContent=conflictName(k,p,r);const detail=document.createElement("p");detail.textContent="This device: "+summary(k,p.data)+" | SharePoint: "+summary(k,r?.data);row.append(label,detail);for(const cloud of [true,false]){const b=document.createElement("button");b.type="button";b.className="btn secondary";b.style.marginRight="8px";b.textContent=cloud?"Use SharePoint version":"Keep this device version";b.disabled=cloud&&!r;b.onclick=async()=>{if(!connected()||!confirm(cloud?"Use the saved SharePoint configuration for this item? This discards only the conflicting local setting.":"Replace this SharePoint configuration with the displayed local setting?"))return;b.disabled=true;try{if(syncFlight)await syncFlight;const latest=remote.get(k),local=pending()[k];if(!conflicts.has(k)||!local||local!==p||latest?.etag!==r?.etag){message(describe());return;}if(cloud){if(!latest)return;delete pending()[k];conflicts.delete(k);bases()[k]=latest.etag;apply();}else mark(k,local.type,local.data);await save();await sync();}catch(e){message("Configuration recovery: "+e.message);}finally{b.disabled=false;}};row.append(b);}conflictPanel.append(row);}}
 
  const ownerData=o=>({id:o.id,name:o.name,primary:!!o.primary});
@@ -48,25 +54,26 @@
   if(!d||typeof d!=="object")return false;
   if(type==="Owner")return typeof d.id==="string"&&d.id.length>0&&typeof d.name==="string"&&!!d.name.trim()&&typeof d.primary==="boolean";
   if(type==="Account")return typeof d.nickname==="string"&&!!d.nickname.trim()&&typeof d.ownerId==="string"&&!!d.ownerId&&typeof d.accountType==="string"&&!!d.accountType;
-  return type==="Preference"&&(validWatch(d)||validFocus(d)||typeof d.seedId==="string"&&["initializing","complete"].includes(d.status));
+  return type==="Preference"&&(validWatch(d)||validFocus(d)||validSupplemental(d)||typeof d.seedId==="string"&&["initializing","complete"].includes(d.status));
  }
  function parse(items){
   const out=new Map();
   for(const i of items){const f=i.fields||{},k=f.ConfigKey,t=f.ConfigType;
-   if(k!==marker&&k!==watchKey&&k!==focusKey&&t!=="Account"&&t!=="Owner")continue;
+   if(k!==marker&&k!==watchKey&&k!==focusKey&&k!==supplementalKey&&t!=="Account"&&t!=="Owner")continue;
    if(typeof k!=="string"||!k||out.has(k)||Number(f.SchemaVersion)!==1||!Number.isInteger(Number(f.Revision))||Number(f.Revision)<1)throw Error("Invalid or duplicate account configuration record.");
    let data;try{data=JSON.parse(f.ConfigData)}catch(e){throw Error("Invalid configuration JSON.");}
-   if(!(k===watchKey?t==="Preference"&&validWatch(data):k===focusKey?t==="Preference"&&validFocus(data):valid(t,data))||(k===marker&&t!=="Preference")||(t==="Owner"&&k!=="owner:"+data.id)||(t==="Account"&&!k.startsWith("account:")))throw Error("Invalid account configuration content.");
+   if(!(k===supplementalKey?t==="Preference"&&validSupplemental(data):k===watchKey?t==="Preference"&&validWatch(data):k===focusKey?t==="Preference"&&validFocus(data):valid(t,data))||(k===marker&&t!=="Preference")||(t==="Owner"&&k!=="owner:"+data.id)||(t==="Account"&&!k.startsWith("account:")))throw Error("Invalid account configuration content.");
    out.set(k,{id:i.id,etag:i.eTag||i["@odata.etag"]||null,type:t,data,revision:Number(f.Revision)});
   }
   return out;
  }
- function fields(k,t,d,revision){return {Title:k,ConfigKey:k,ConfigType:t,ConfigData:JSON.stringify(d),SchemaVersion:1,Revision:revision,LastSyncedAt:stamp(),Description:k===focusKey?"Fab 6 account selections and sort":k===watchKey?"Watchlist groups and display preferences":t==="Account"?"Account reporting configuration":t==="Owner"?"Owner reporting group":"Initial configuration migration"};}
+ function fields(k,t,d,revision){return {Title:k,ConfigKey:k,ConfigType:t,ConfigData:JSON.stringify(d),SchemaVersion:1,Revision:revision,LastSyncedAt:stamp(),Description:k===supplementalKey?"User-approved supplemental holdings":k===focusKey?"Fab 6 account selections and sort":k===watchKey?"Watchlist groups and display preferences":t==="Account"?"Account reporting configuration":t==="Owner"?"Owner reporting group":"Initial configuration migration"};}
  function apply(){
   if(!initialized||!localReady)return;
   const p=pending(),b=bases();
   for(const [k,r] of remote){
    if(k===marker||Object.hasOwn(p,k))continue;
+   if(k===supplementalKey){state.supplementalHoldings=JSON.parse(JSON.stringify(r.data.records));b[k]=r.etag;continue;}
    if(k===watchKey){applyWatch(r.data);b[k]=r.etag;continue;}
    if(k===focusKey){applyFocus(r.data);b[k]=r.etag;continue;}
    if(r.type==="Owner"){const d=r.data,o=state.owners.find(x=>x.id===d.id);if(o)Object.assign(o,d);else state.owners.push({...d});b[k]=r.etag;}
@@ -89,6 +96,7 @@
   await window.MarketSharePoint.configurations(async api=>{
    setRemote(await api.read());if(!initialized)return;
    prepareWatch();prepareFocus();
+   if(!pending()[supplementalKey]&&!remote.has(supplementalKey)&&supplementalData().records.length)markSupplemental();
    for(const [k,p] of Object.entries(pending())){
     if(!valid(p.type,p.data))throw Error("Invalid pending configuration.");
     const r=remote.get(k);
@@ -101,7 +109,7 @@
    for(const [k,p] of Object.entries(pending())){const r=remote.get(k);if(r&&r.type===p.type&&same(r.data,p.data))delete pending()[k];}
    apply();
   });
-  if(initialized){await save();message(describe());watchMessage(watchDescribe());focusMessage();}else watchMessage("Watchlists saved locally · initialize account configuration in SharePoint first.");
+  if(initialized){await save();message(describe());watchMessage(watchDescribe());focusMessage();supplementalMessage();}else watchMessage("Watchlists saved locally · initialize account configuration in SharePoint first.");
   if(writes&&!Object.keys(pending()).length)toast("Account configuration saved to SharePoint");
   return initialized&&!Object.keys(pending()).length;
  }
@@ -140,7 +148,7 @@
  if(watchCloud)watchCloud.onclick=()=>{const r=remote.get(watchKey);if(!r||!conflicts.has(watchKey)||!confirm("Discard this device's conflicting watchlist and use the SharePoint version?"))return;delete pending()[watchKey];conflicts.delete(watchKey);applyWatch(r.data);bases()[watchKey]=r.etag;void save().then(sync).catch(e=>watchMessage(e.message));};
  window.addEventListener("focus",()=>{if(localReady&&connected()&&!syncFlight&&!conflicts.size&&!focusTimer&&Date.now()-lastSyncFinished>30000)void sync();});
  window.addEventListener("market-portfolio-restored",()=>{if(localReady&&connected())void sync();});
- window.marketConfigSync={focusAccountKey:accountKey,markFocus,focusConflict:()=>conflicts.has(focusKey),focusStatus:()=>conflicts.has(focusKey)?"Focus account conflict":pending()[focusKey]?"Focus selections saved locally · sync pending":connected()&&remote.has(focusKey)?"Focus selections synced to SharePoint":"Focus selections synchronize when connected",resolveFocus(useCloud){if(!conflicts.has(focusKey))return;const r=remote.get(focusKey);if(useCloud){if(!r)return;delete pending()[focusKey];conflicts.delete(focusKey);applyFocus(r.data);bases()[focusKey]=r.etag;}else mark(focusKey,"Preference",focusData());return save().then(sync);},syncFocus:sync,localReady(){localReady=true;if(connected())void sync();else{message("Configuration: connect to Microsoft to synchronize account labels and owners.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");}},beforeSave:apply,markAccount,markOwner,markWatchlist,edited,syncWatchlist:sync,watchlistConflict:()=>conflicts.has(watchKey)};
+ window.marketConfigSync={focusAccountKey:accountKey,markSupplemental,supplementalStatus,supplementalConflict:()=>conflicts.has(supplementalKey),syncSupplemental:sync,markFocus,focusConflict:()=>conflicts.has(focusKey),focusStatus:()=>conflicts.has(focusKey)?"Focus account conflict":pending()[focusKey]?"Focus selections saved locally · sync pending":connected()&&remote.has(focusKey)?"Focus selections synced to SharePoint":"Focus selections synchronize when connected",resolveFocus(useCloud){if(!conflicts.has(focusKey))return;const r=remote.get(focusKey);if(useCloud){if(!r)return;delete pending()[focusKey];conflicts.delete(focusKey);applyFocus(r.data);bases()[focusKey]=r.etag;}else mark(focusKey,"Preference",focusData());return save().then(sync);},syncFocus:sync,localReady(){localReady=true;if(connected())void sync();else{message("Configuration: connect to Microsoft to synchronize account labels and owners.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");}},beforeSave:apply,markAccount,markOwner,markWatchlist,edited,syncWatchlist:sync,watchlistConflict:()=>conflicts.has(watchKey)};
 })(function accountKey(a){
  const p=a.connected;if(!p)return null;
  const broker=String(p.brokerKey||a.broker||"").toLowerCase().replace(/[^a-z0-9]/g,"");
