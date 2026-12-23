@@ -136,7 +136,7 @@ async function refreshIBKR(){
   }
   const id=a?.id||"snaptrade:ibkr:"+r.providerId;
   if(!a&&state.accounts.some(x=>x.id===id))throw Error("Account identity collision.");
-  const prior=state.holdings.filter(h=>h.accountId===id);
+  const prior=state.holdings.filter(h=>h.accountId===id&&h.source!=="supplemental");
   if(prior.length&&!r.positions.length)throw Error("Previously populated account returned no positions.");
   if(a&&!a.connected?.provider&&(state.transactions.some(t=>t.accountId===id||prior.some(h=>h.id===t.holdingId))||state.pendingAdjustments.some(p=>p.accountId===id)||state.reconciliations.some(p=>p.parentAccountId===id||p.childAccountId===id)))throw Error("Manual account has transaction or reconciliation history; separate review required.");
   let owner=a?.ownerId;
