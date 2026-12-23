@@ -149,36 +149,88 @@ protectedRoute("snaptradeConnections","GET","brokerage/connections",async(req,cl
   const {all,connections,match}=await inventory(client);
   return reply(200,{retrievedAt:new Date().toISOString(),connectionCount:connections.length,
     unmatchedInvestmentAccounts:all.filter(a=>a.kind==="investment"&&!match(a)).length,
-    connections:connections.map(c=>({brokerage:brokerLabel(c.brokerage),slug:clean(c.brokerage?.slug),brokerKey:brokerKey(c.brokerage),
+    connections:connections.map(c=>({connectionId:clean(c.id),brokerage:brokerLabel(c.brokerage),slug:clean(c.brokerage?.slug),brokerKey:brokerKey(c.brokerage),
       disabled:c.disabled===true,type:clean(c.type),investmentAccountCount:all.filter(a=>a.kind==="investment"&&match(a)?.id===c.id).length}))});
+});
+const managerOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
+function checkedPortal(response){
+  const url=new URL(response.data?.redirectURI);
+  if(url.protocol!=="https:"||url.hostname!=="app.snaptrade.com"||url.username||url.password||url.port)throw Error("Unexpected portal URL");
+  return reply(200,{url:url.href});
+}
+protectedRoute("snaptradeReconnect","POST","brokerage/reconnect",async(req,client)=>{
+  if(req.headers.get("origin")!==managerOrigin)return fail(403,"Open the secure Azure brokerage manager to reconnect.");
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get("content-type")||""))return fail(415,"JSON request required.");
+  let body;
+  try{body=await req.json();}catch(_){return fail(400,"Invalid request.");}
+  const id=body?.connectionId;
+  if(typeof id!=="string"||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))return fail(400,"Select an existing connection.");
+  const {api,userId,userSecret}=client;
+  // Verify against the configured user's current connections, not caller-supplied broker names.
+  const result=await api.connections.listBrokerageAuthorizations({userId,userSecret});
+  if(!Array.isArray(result.data))throw Error("Unexpected provider connection schema");
+  const connection=result.data.find(c=>c.id===id);
+  if(!connection||!brokerKey(connection.brokerage))return fail(404,"Supported connection not found.");
+  if(connection.disabled!==true)return fail(409,"Connection is already active. Check connections again.");
+  const response=await api.authentication.loginSnapTradeUser({userId,userSecret,reconnect:id,connectionType:"read"});
+  return checkedPortal(response);
 });
 protectedRoute("snaptradeConnect","POST","brokerage/connect",async(req,client)=>{
   // Same-origin only; no arbitrary redirect or trading permission.
   const origin=req.headers.get("origin");
-  if(origin!=="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net")return fail(403,"Open the secure Azure brokerage manager to connect.");
+  if(origin!==managerOrigin)return fail(403,"Open the secure Azure brokerage manager to connect.");
   const {api,userId,userSecret}=client;
   const response=await api.authentication.loginSnapTradeUser({userId,userSecret,connectionType:"read"});
-  const url=new URL(response.data?.redirectURI);
-  if(url.protocol!=="https:"||url.hostname!=="app.snaptrade.com"||url.username||url.password||url.port)throw Error("Unexpected portal URL");
-  return reply(200,{url:url.href});
+  return checkedPortal(response);
 });
 protectedRoute("snaptradeBrokerPreview","GET","brokerage/preview/{broker}",async(req)=>{
   const key=req.params.broker;
   if(!["ibkr","usbank"].includes(key))return fail(400,"Choose ibkr or usbank.");
   return preview(key);
 });
-const managerPage=String.raw`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Brokerage Connections</title><style>body{font:16px system-ui;background:#f4f7fb;color:#16283e;margin:28px;max-width:1100px}button{padding:10px;margin:5px;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:18px;border:1px solid #dce4ef}a{color:#2357c6}</style><h1>Brokerage Connections — secure diagnostics</h1><p>Read-only test environment. Review Fidelity first. New previews do not change the portfolio. Do not share account data or portal links.</p><button id="status">Check connections</button><button id="connect">Connect a brokerage</button><button id="usb">Preview U.S. Bank</button><button id="ib">Preview Interactive Brokers</button><p><a href="/api/brokerage/fidelity">Existing Fidelity viewer</a></p><p id="message" role="status"></p><pre id="output"></pre><script>
+const managerPage=String.raw`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Brokerage Connections</title><style>
+body{font:16px system-ui;background:#f4f7fb;color:#16283e;margin:clamp(12px,4vw,28px);max-width:1100px}h1{font-size:25px}button{font:inherit;padding:9px 13px;margin:3px;cursor:pointer;border:1px solid #b8c9db;border-radius:7px;background:white;color:#163b6b}button:disabled{opacity:.55;cursor:default}button.reconnect{background:#2457bb;color:white;border-color:#2457bb}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:18px;border:1px solid #dce4ef}a{color:#2357c6}.card{background:white;border:1px solid #dce4ef;border-radius:10px;padding:16px;margin:12px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.broker{flex:1;min-width:160px}.badge{font-size:13px;font-weight:600;padding:4px 9px;border-radius:14px;background:#dcfce7;color:#166534}.disabled{background:#fef3c7;color:#92400e}.muted{color:#52657b;font-size:14px}.actions{display:flex;flex-wrap:wrap;gap:4px}#message{min-height:23px}
+</style><h1>Brokerage Connections</h1><p class="muted">Read-only SnapTrade connections. Repair a disabled connection without creating a duplicate. Complete authorization on SnapTrade, then return here and check connections before refreshing portfolio holdings.</p><div class="actions"><button id="status">Check connections</button><button id="connect">Connect a new brokerage</button><button id="usb">Preview U.S. Bank</button><button id="ib">Preview Interactive Brokers</button></div><p><a href="/api/brokerage/fidelity">Fidelity diagnostic viewer</a></p><p id="message" role="status" aria-live="polite"></p><section id="connections" aria-label="Brokerage connection status"></section><pre id="output" hidden></pre><script>
 "use strict";
-const msg=document.getElementById("message"),out=document.getElementById("output");
-async function load(path,method="GET"){
- const r=await fetch(path,{method,credentials:"same-origin",headers:{"Accept":"application/json"}});
+const msg=document.getElementById("message"),out=document.getElementById("output"),cards=document.getElementById("connections");
+let busy=false;
+async function load(path,method="GET",body){
+ const headers={"Accept":"application/json"};
+ if(body!==undefined)headers["Content-Type"]="application/json";
+ const r=await fetch(path,{method,credentials:"same-origin",cache:"no-store",headers,...(body===undefined?{}:{body:JSON.stringify(body)})});
  const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d;
 }
-async function show(path){out.textContent="";msg.textContent="Retrieving...";try{const d=await load(path);out.textContent=JSON.stringify(d,null,2);msg.textContent="Retrieved. No portfolio changes."}catch(e){msg.textContent=e.message}}
-document.getElementById("status").onclick=()=>show("/api/brokerage/connections");
+function setBusy(value){busy=value;document.querySelectorAll("button").forEach(b=>b.disabled=value);}
+function node(tag,text,cls){const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n}
+async function launch(path,body,question){
+ if(busy||!confirm(question))return;
+ setBusy(true);msg.textContent="Generating secure portal...";
+ try{const d=await load(path,"POST",body);const url=new URL(d.url);if(url.protocol!=="https:"||url.hostname!=="app.snaptrade.com"||url.username||url.password||url.port)throw Error("Unexpected portal URL.");location.assign(url.href);}
+ catch(e){msg.textContent=e.message;setBusy(false)}
+}
+async function check(){
+ if(busy)return;setBusy(true);cards.replaceChildren();out.hidden=true;msg.textContent="Checking connections...";
+ try{
+ const d=await load("/api/brokerage/connections");
+ for(const c of d.connections||[]){
+  const card=node("article","","card"),broker=node("div","","broker");
+  broker.append(node("strong",c.brokerage||c.slug||"Unknown brokerage"),node("div",String(c.investmentAccountCount)+" investment account(s) · "+(c.type||"Access type unavailable"),"muted"));
+  card.append(broker,node("span",c.disabled?"Disabled":"Active","badge"+(c.disabled?" disabled":"")));
+  if(c.disabled&&c.brokerKey&&c.connectionId){
+   const b=node("button","Reconnect","reconnect");b.type="button";b.onclick=()=>launch("/api/brokerage/reconnect",{connectionId:c.connectionId},"Repair the existing "+(c.brokerage||"brokerage")+" connection? Continue with the same brokerage account in read-only mode.");card.append(b);
+  }
+  cards.append(card);
+ }
+ if(!d.connections?.length)cards.append(node("p","No brokerage connections found."));
+ msg.textContent="Checked "+new Date(d.retrievedAt).toLocaleString()+". No portfolio records changed."+(d.unmatchedInvestmentAccounts?" "+d.unmatchedInvestmentAccounts+" unmatched investment account(s).":"");
+ }catch(e){msg.textContent=e.message}finally{setBusy(false)}
+}
+async function show(path){if(busy)return;setBusy(true);out.textContent="";out.hidden=false;msg.textContent="Retrieving...";try{const d=await load(path);out.textContent=JSON.stringify(d,null,2);msg.textContent="Retrieved. No portfolio changes."}catch(e){msg.textContent=e.message}finally{setBusy(false)}}
+document.getElementById("status").onclick=check;
 document.getElementById("usb").onclick=()=>show("/api/brokerage/preview/usbank");
 document.getElementById("ib").onclick=()=>show("/api/brokerage/preview/ibkr");
-document.getElementById("connect").onclick=async()=>{if(!confirm("Create a read-only SnapTrade connection?"))return;out.textContent="";msg.textContent="Generating portal...";try{const d=await load("/api/brokerage/connect","POST");location.assign(d.url)}catch(e){msg.textContent=e.message}};
+document.getElementById("connect").onclick=()=>launch("/api/brokerage/connect",undefined,"Create a NEW read-only SnapTrade connection? For an existing disabled connection, use Reconnect instead.");
+window.addEventListener("pageshow",()=>{setBusy(false);void check()});
 </script></html>`;
 app.http("snaptradeManager",{methods:["GET"],authLevel:"anonymous",route:"brokerage/manage",handler:async req=>{
   const denied=authorize(req);
