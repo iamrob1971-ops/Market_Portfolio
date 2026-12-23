@@ -154,8 +154,8 @@ function storeMarketQuote(symbol,q){
  return true;
 }
 const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
-async function schwabBatchDetailed(symbols){
- const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(",")),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
+async function schwabBatchDetailed(symbols,fundamentals=false){
+ const r=await fetch(schwabOrigin+"/api/schwab/quotes?symbols="+encodeURIComponent(symbols.join(","))+(fundamentals?"&fundamentals=true":""),{credentials:"include",cache:"no-store",signal:AbortSignal.timeout(45000)});
  if(!r.ok){
   let detail="";try{const d=await r.json();if(typeof d.error==="string")detail=d.error.slice(0,300);}catch{}
   const message="Schwab HTTP "+r.status+(detail?" · "+detail:"");
@@ -171,11 +171,11 @@ async function schwabBatchDetailed(symbols){
   if(!["EQUITY","ETF","MUTUAL_FUND","CLOSED_END_FUND"].includes(q.assetType))return fail("Schwab: unsupported asset type "+String(q.assetType||"unknown"));
   if(q.currency&&q.currency!=="USD")return fail("Schwab: unexpected currency");
   if(!(Number(q.lastPrice)>0))return fail("Schwab: no positive last price");
-  if(!marketQuoteAgeOK(q.tradeTime))return fail("Schwab: stale or invalid trade timestamp ("+String(q.tradeTime||"missing")+")");
-  return {symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,week52Low:q.week52Low,week52High:q.week52High,source:"Charles Schwab",currency:"USD",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000};
+  if(!fundamentals&&!marketQuoteAgeOK(q.tradeTime))return fail("Schwab: stale or invalid trade timestamp ("+String(q.tradeTime||"missing")+")");
+  return {symbol,price:q.lastPrice,previousClose:q.previousClose,asof:q.tradeTime,quoteTime:q.quoteTime,realtime:q.realtime,bid:q.bid,ask:q.ask,totalVolume:q.totalVolume,open:q.open,high:q.high,low:q.low,week52Low:q.week52Low,week52High:q.week52High,description:q.description,exchange:q.exchange,assetType:q.assetType,annualDividend:q.annualDividend,dividendYieldPct:q.dividendYieldPct,nextDivExDate:q.nextDivExDate,nextDivPayDate:q.nextDivPayDate,lastDivExDate:q.lastDivExDate,lastDivPayDate:q.lastDivPayDate,divPayAmount:q.divPayAmount,source:"Charles Schwab",currency:"USD",ok:true,ageHours:(Date.now()-Date.parse(q.tradeTime))/3600000};
  });
 }
-async function schwabBatch(symbols){return (await schwabBatchDetailed(symbols)).filter(q=>q.ok);}
+async function schwabBatch(symbols,fundamentals=false){return (await schwabBatchDetailed(symbols,fundamentals)).filter(q=>q.ok);}
 const eodExplicit=s=>/^[A-Z0-9][A-Z0-9.-]{0,14}\.(OL|US)$/.test(s);
 function eodSymbol(s){return state.quoteProviderOverrides?.[s]|| (eodExplicit(s)?s:null)}
 function showEodUsage(d){
