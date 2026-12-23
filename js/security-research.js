@@ -32,6 +32,68 @@ async function api(endpoint,params={}){
   return await response.json();
  }finally{clearTimeout(timer)}
 }
+// Calendar responses are provider-indicated, never inferred from price or news.
+function calendarEntries(data,from,to){
+ if(!Array.isArray(data?.earningsCalendar))throw Error("Unexpected Finnhub earnings calendar response.");
+ const map=new Map();
+ for(const row of data.earningsCalendar){
+  const symbol=String(row?.symbol||"").toUpperCase(),date=row?.date;
+  if(!/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol)||earningsDays(date,from)===null||date<from||date>to)continue;
+  const hour=["bmo","amc","dmh"].includes(row.hour)?row.hour:"",id=JSON.stringify([symbol,date]);
+  if(map.has(id)){const prior=map.get(id);if(prior.hour!==hour)prior.hour="";continue}
+  map.set(id,{symbol,date,hour});
+ }
+ return [...map.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}
+const datePlus=(day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10);
+let lastEarningsAttempt=0;
+window.marketEarningsRefresh=async(force=false)=>{
+ if(!window.marketPortfolioLocalReady||window.marketEarningsBusy)return;
+ if(!force&&Date.now()-lastEarningsAttempt<6*3600000)return;
+ if(!force&&state.earningsCheckedAt&&Date.now()-Date.parse(state.earningsCheckedAt)<6*3600000)return;
+ if(!key()){window.marketEarningsNotice="Finnhub key required. Enter it in Price Refresh, then Check earnings.";renderPortfolioAlerts();return}
+ const original=state,day=earningsDayKey(),end=datePlus(day,7),button=document.getElementById("dashboardEarningsRefresh"),message=document.getElementById("dashboardEarningsStatus");
+ const eligible=()=>new Set(state.holdings.filter(h=>h.kind!=="option"&&h.kind!=="money"&&h.quantity>0&&(h.currency||"USD")==="USD").map(holdingQuoteKey).filter(s=>/^[A-Z][A-Z0-9.-]{0,14}$/.test(s||"")));
+ if(!eligible().size){window.marketEarningsNotice="No eligible USD holdings to check.";renderPortfolioAlerts();return}
+ lastEarningsAttempt=Date.now();window.marketEarningsBusy=true;if(button)button.disabled=true;if(message)message.textContent="Checking Finnhub earnings calendar…";
+ try{
+  const data=await api("calendar/earnings",{from:day,to:end});
+  const entries=calendarEntries(data,day,end);
+  if(state!==original)throw Error("Portfolio changed during calendar check.");
+  const held=eligible(),now=new Date().toISOString(),old=Array.isArray(state.portfolioAlerts)?state.portfolioAlerts:[];
+  const other=old.filter(a=>a.rule!=="earnings"),previous=old.filter(a=>a.rule==="earnings"),next=[];
+  for(const row of entries.filter(x=>held.has(x.symbol))){
+   const id=JSON.stringify([row.symbol,"USD","earnings",row.date]),prior=previous.find(a=>a.id===id);
+   next.push({id,symbol:row.symbol,currency:"USD",rule:"earnings",label:"Earnings",eventDate:row.date,hour:row.hour,asof:now,source:"Finnhub",dismissed:!!prior?.dismissed});
+  }
+  // Keep dismissals for the same event even if it disappears temporarily; remove superseded active entries.
+  const ids=new Set(next.map(a=>a.id));
+  const retained=previous.filter(a=>a.dismissed&&a.eventDate>=day&&!ids.has(a.id));
+  const previousCheck=state.earningsCheckedAt;
+  state.portfolioAlerts=[...other,...retained,...next];state.earningsCheckedAt=now;
+  try{await save()}catch(err){if(state===original){state.portfolioAlerts=old;state.earningsCheckedAt=previousCheck}throw err}
+  window.marketEarningsNotice="Finnhub checked "+new Date(now).toLocaleString()+" · "+next.length+" matching upcoming event(s) across stored portfolios. Calendar dates may change.";
+ }catch(err){window.marketEarningsNotice="Earnings check unavailable: "+String(err.message||err)+". Previously saved alerts retained."}
+ finally{window.marketEarningsBusy=false;if(button)button.disabled=false;renderPortfolioAlerts()}
+};
+window.addEventListener("focus",()=>{if(window.marketPortfolioLocalReady)renderPortfolioAlerts()});
+let lastAlertDay=earningsDayKey();setInterval(()=>{const day=earningsDayKey();if(window.marketPortfolioLocalReady&&day!==lastAlertDay){lastAlertDay=day;renderPortfolioAlerts()}},60000);
+let exposureSymbol=null;
+window.marketResearchRenderExposure=()=>{
+ const host=document.getElementById("researchExposure");
+ if(!host||!exposureSymbol||!window.marketPortfolioLocalReady)return;
+ if(state.dashboardPrivacyHidden){host.innerHTML='<p class="muted">Portfolio exposure hidden.</p>';return}
+ const scope=accounts(),rows=holdings().filter(h=>h.kind!=="option"&&h.kind!=="money"&&holdingQuoteKey(h)===exposureSymbol&&(h.currency||"USD")==="USD"&&Number(h.quantity)!==0);
+ if(!rows.length){host.innerHTML='<h4 style="margin:8px 0 3px">Portfolio exposure · all brokerages</h4><small class="muted">No matching position in the selected owner portfolio.</small>';return}
+ const groups=new Map();let total=0,partial=false,shares=0;
+ for(const h of rows){
+  const account=scope.find(a=>a.id===h.accountId),broker=account?.broker||"Unknown brokerage",v=estimatedValue(h),g=groups.get(broker)||{value:0,shares:0,missing:false};
+  g.shares+=Number(h.quantity);shares+=Number(h.quantity);if(v===null||!Number.isFinite(v)){partial=true;g.missing=true}else{total+=v;g.value+=v}groups.set(broker,g);
+ }
+ const denominator=marketEstimate(scope).estimated,weight=!partial&&denominator>0?100*total/denominator:null;
+ const qty=n=>n.toLocaleString("en-US",{maximumFractionDigits:4});
+ host.innerHTML='<h4 style="margin:10px 0 3px">Portfolio exposure · all brokerages</h4><div class="research-data">'+[box("Total shares",qty(shares)),box("Position value (USD)",moneyVal(total)+(partial?" (partial)":"")),box("Weight incl. cash",weight===null?"—":weight.toFixed(2)+"%"),box("Brokerages",String(groups.size))].join("")+'</div><small class="muted">'+E([...groups].map(([broker,g])=>broker+" · "+qty(g.shares)+" shares · "+moneyVal(g.value)+(g.missing?" (partial)":"")).join(" | "))+'</small><p class="muted" style="margin:4px 0;font-size:11px">Selected owner scope; estimated position value ÷ estimated total portfolio equity, including cash. Broker/account filters do not restrict exposure.</p>';
+};
 panel.addEventListener("submit",async e=>{
  if(e.target.id!=="researchForm")return;e.preventDefault();
  if(busy)return;
@@ -68,12 +130,17 @@ async function loadDetails(symbol,quoteOnly=false,quiet=false){
   if(price===null&&quiet)return false;
   if(price===null){status("Quote unavailable. "+(errors.join(" · ")||"No matching quote."));return false}
   let profile=null,metrics=null,calendar=null;
-  const today=new Date().toISOString().slice(0,10),future=new Date(Date.now()+90*86400000).toISOString().slice(0,10);
+  const today=earningsDayKey(),future=datePlus(today,90);
+  let earnings=null;
+  if(schwab?.assetType!=="ETF"&&schwab?.assetType!=="MUTUAL_FUND"&&schwab?.assetType!=="CLOSED_END_FUND"){const data=await get("calendar/earnings",{from:today,to:future,symbol});if(data){try{earnings=calendarEntries(data,today,future).find(x=>x.symbol===symbol)||null}catch(e){errors.push(e.message)}}}
   if(!schwab){profile=await get("stock/profile2",{symbol});metrics=await get("stock/metric",{symbol,metric:"all"});calendar=await get("calendar/dividend",{from:today,to:future,symbol});}
+  else if(schwab.assetType==="EQUITY"&&val(schwab.eps)===null&&key()&&!stopped)metrics=await get("stock/metric",{symbol,metric:"all"});
   const m=metrics?.metric||{},priorRaw=val(quote?.pc),prior=priorRaw>0?priorRaw:null,open=val(quote?.o),high=val(quote?.h),low=val(quote?.l);
   const hi52=val(schwab?.week52High??m["52WeekHigh"]),lo52=val(schwab?.week52Low??m["52WeekLow"]);
   const dividend=val(schwab?.annualDividend??m.dividendPerShareAnnual),providerYield=val(schwab?.dividendYieldPct??m.dividendYieldIndicatedAnnual),calculatedYield=dividend!==null&&dividend>=0?100*dividend/price:null;
   const yieldValue=providerYield??calculatedYield;
+  const eps=val(schwab?.eps??m.epsTTM),payout=dividend!==null&&dividend>=0&&eps>0&&(schwab?.assetType==="EQUITY"||(!schwab&&profile?.name))?100*dividend/eps:null;
+  const belowHigh=hi52>0?100*(hi52-price)/hi52:null,aboveLow=lo52>0?100*(price-lo52)/lo52:null;
   const futureDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d.slice(0,10))&&d.slice(0,10)>=today?d.slice(0,10):null;
   const entries=Array.isArray(calendar?.dividendCalendar)?calendar.dividendCalendar:[];
   const upcoming=entries.filter(x=>String(x.symbol||"").toUpperCase()===symbol&&futureDate(x.exDate||x.date)).sort((a,b)=>String(a.exDate||a.date).localeCompare(String(b.exDate||b.date)))[0];
@@ -84,8 +151,13 @@ async function loadDetails(symbol,quoteOnly=false,quiet=false){
    box("Day change",change===null?"—":(change>=0?"+":"")+money(change)+" ("+(change/prior*100).toFixed(2)+"%)"),
    box("Previous close",money(prior)),
    box("52-week range",lo52>0&&hi52>=lo52?money(lo52)+" – "+money(hi52):"—"),
+   box(belowHigh!==null&&belowHigh<0?"Above 52-week high":"Below 52-week high",belowHigh===null?"—":Math.abs(belowHigh).toFixed(2)+"%"),
+   box(aboveLow!==null&&aboveLow<0?"Below 52-week low":"Above 52-week low",aboveLow===null?"—":Math.abs(aboveLow).toFixed(2)+"%"),
    box("Annual dividend / share",money(dividend)),
    box(providerYield!==null?"Dividend yield":"Dividend yield (calculated)",yieldValue===null?"—":yieldValue.toFixed(2)+"%"),
+   box("Payout ratio (est.)",payout===null?"—":payout.toFixed(2)+"%"),
+   box("Next earnings",earnings?earnings.date+" · "+earningsCountdown(earningsDays(earnings.date,today)):!key()?"Finnhub key required":"—"),
+   box("Earnings session",earnings?earningsSession(earnings.hour):"—"),
    box("Next ex-dividend",nextEx||"—"),
    box("Next payment",nextPay||"—"),
    box("Open",money(open)),box("Day range",low!==null&&high!==null?money(low)+" – "+money(high):"—"),
@@ -95,9 +167,9 @@ async function loadDetails(symbol,quoteOnly=false,quiet=false){
   if(schwab?.lastDivExDate&&!nextEx)stats.push(box("Last reported ex-date",schwab.lastDivExDate));
   if(profile?.marketCapitalization!=null)stats.push(box("Market cap",fmtNumber(val(profile.marketCapitalization))+" million"));
   if(profile?.finnhubIndustry)stats.push(box("Industry",profile.finnhubIndustry));
-  output.innerHTML='<div class="row" style="margin-top:10px"><h3 style="margin:0">'+E(schwab?.description||profile?.name||symbol)+' <small>('+E(symbol)+')</small></h3><button class="btn secondary" data-research-ai="'+E(symbol)+'">AI research</button></div><p class="muted" style="margin:4px 0">'+E(schwab?.source||"Finnhub")+' · '+E(dated)+(schwab?.realtime===false?' · delayed':'')+'</p><div class="research-data">'+stats.join("")+'</div><small class="muted">— = not supplied. Dividend dates and annual figures are provider-reported, may be estimated or stale, and are not guaranteed.</small>'+
+  output.innerHTML='<div class="row" style="margin-top:10px"><h3 style="margin:0">'+E(schwab?.description||profile?.name||symbol)+' <small>('+E(symbol)+')</small></h3><button class="btn secondary" data-research-ai="'+E(symbol)+'">AI research</button></div><p class="muted" style="margin:4px 0">'+E(schwab?.source||"Finnhub")+' · '+E(dated)+(schwab?.realtime===false?' · delayed':'')+'</p><div class="research-data">'+stats.join("")+'</div><small class="muted">— = not supplied. Dividend dates and annual figures may be estimated or stale. Earnings: Finnhub calendar, next 90 days; dates may change. Estimated payout = annual dividend per share ÷ reported EPS (positive EPS only).</small><div id="researchExposure"></div>'+
    (errors.length?'<details><summary>Provider details</summary><p class="muted">'+E(errors.join(" · "))+'</p></details>':'');
-  status("Showing "+symbol+".");return true;
+  exposureSymbol=symbol;window.marketResearchRenderExposure();status("Showing "+symbol+(earnings?" · earnings calendar: Finnhub":".") );return true;
  }catch(err){status("Could not load security: "+String(err.message||err));return false}
  finally{busy=false}
 }
