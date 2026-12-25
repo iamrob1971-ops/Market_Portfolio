@@ -133,6 +133,7 @@ window.MarketSharePoint={
    if(matches.length!==1)throw Error("Expected exactly one Portfolio_Transactions or Market_Transactions list on the configured site; found "+matches.length+".");
    const list=matches[0],path=BASE+"/sites/"+encodeURIComponent(site.id)+"/lists/"+encodeURIComponent(list.id),columns=await pages(path+"/columns",access);
    return await work({list,columns,
+    readAll:()=>pages(path+"/items?$expand=fields&$top=200",access),
     read:async(start,end)=>{
      if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||start>end)throw Error("Valid bounded ledger dates required.");
      const month=columns.find(c=>c.name==="TransactionMonth"),date=columns.find(c=>c.name==="TransactionDate");
