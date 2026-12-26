@@ -4,6 +4,7 @@
 "use strict";
 const n=x=>x===null||x===undefined||x===""||!Number.isFinite(Number(x))?null:Number(x);
 const eps=1e-6,near=(a,b,t=.02)=>Math.abs(a-b)<=t,canon=v=>String(v||"").toLowerCase().replace(/[^a-z]/g,"").replace("charlesschwab","schwab").replace("interactivebrokers","ibkr");
+const distributionKind=r=>window.marketTransactionPreview?.securityDistributionKind(r)||null;
 const sym=x=>String(x||"").trim().toUpperCase();
 const last4=x=>String(x||"").match(/(?:^|[•*xX])\s*(\d{4})$/)?.[1]||null;
 const available=h=>h.kind!=="option"&&h.kind!=="money"&&(h.currency||"USD")==="USD"&&Number(h.quantity)>0;
@@ -48,15 +49,16 @@ function basisProxy(holding,rows){
  const basis=n(holding.basis),shares=n(holding.quantity);
  if(basis===null||basis<0||shares===null||shares<=eps||!rows.length)return null;
  let dividends=0,count=0,seen=new Set();
- for(const r of rows){if(String(r.category||r.type).toUpperCase()!=="DIVIDEND")continue;
+ for(const r of rows){const kind=distributionKind(r);if(!kind)continue;
   if(!r.key||seen.has(r.key)||r.review)return null;seen.add(r.key);
   if(!r.includeInReporting)continue;
-  const a=n(r.amount);if(r.currency!=="USD"||a===null||a<0||/return of capital|non.?dividend distribution|capital gain distribution/i.test(r.description||""))return null;dividends+=a;count++;
+  const a=n(r.amount);if(r.currency!=="USD"||a===null||a<0||kind==="roc")return null;dividends+=a;count++;
  }
  const value=n(holding.value),net=basis-dividends,profit=value===null?null:value-net;
- return {basis,shares,dividends,count,value,net,effective:net/shares,profit,returnPct:profit!==null&&basis>0?100*profit/basis:null,reason:"Approximation using current broker basis and all recorded account/security distributions. Effective cost = (basis − distributions) ÷ shares; economic P&L = current value − basis + distributions; return % = economic P&L ÷ current broker basis. Excludes realized gains/losses; distributions may relate to previously sold shares; history may be incomplete. Not a reconstructed cycle/history return or tax basis."};
+ return {basis,shares,dividends,count,value,net,effective:net/shares,profit,returnPct:profit!==null&&basis>0?100*profit/basis:null,reason:"Approximation using current broker basis and all recorded account/security distributions (return-of-capital cases require basis reconciliation). Effective cost = (basis − distributions) ÷ shares; economic P&L = current value − basis + distributions; return % = economic P&L ÷ current broker basis. Excludes realized gains/losses; distributions may relate to previously sold shares; history may be incomplete. Not a reconstructed cycle/history return or tax basis."};
 }
 function autoOpening(rows,holding,reviews){
+ if(rows.some(r=>distributionKind(r)==="roc"))return reviews;
  const transfers=rows.filter(r=>isTransfer(r)&&r.includeInReporting&&!r.review&&(!reviews[r.key]||reviews[r.key].mode==="reset"||reviews[r.key].fingerprint!==fingerprint(r)));
  if(transfers.length!==1)return reviews;
  const r=transfers[0],raw=r.raw||{},legs=(raw.transferItems||[]).filter(x=>x.symbol&&!/^CURRENCY_/.test(x.symbol)&&!x.feeType);
@@ -80,7 +82,8 @@ function evaluate(input,holding,year,reviews={}){
   if(!r.includeInReporting){if(r.review)return fail("Transaction held for review");continue}
   if(!/^\d{4}-\d{2}-\d{2}$/.test(r.date))return fail("Invalid transaction date");
   const cat=String(r.category||r.type||"").toUpperCase();
-  if(cat==="DIVIDEND"){const x=n(r.amount);if(r.currency!=="USD"||x===null||x<0||/return of capital|non.?dividend distribution|capital gain distribution/i.test(String(r.description||"")))return fail("Dividend/return-of-capital entry needs review");divs.push({r,amount:x});continue}
+  const kind=distributionKind(r);
+  if(kind){const x=n(r.amount);if(r.currency!=="USD"||x===null||x<0)return fail("Distribution entry needs review");divs.push({r,amount:x,distributionKind:kind});continue}
   if(["MONEY_MARKET_INCOME","INTEREST","INTEREST_EXPENSE","TAX","DEPOSIT","WITHDRAWAL","CASH_SWEEP","CASHRECEIPT","CASHDISBURSEMENT"].includes(cat))continue;
   if(isTransfer(r)){
    const review=reviews[r.key];
@@ -97,10 +100,18 @@ function evaluate(input,holding,year,reviews={}){
  for(const ts of days.values())if(ts.some(t=>t.side==="buy")&&ts.some(t=>t.side==="sell")){const times=ts.map(t=>t.r.raw?.activityTime||t.r.raw?.date);if(times.some(x=>!x||!String(x).includes("T")||!Number.isFinite(Date.parse(x)))||new Set(times.map(x=>Date.parse(x))).size!==times.length)return fail("Same-day buys and sales lack exact execution ordering");}
  const eventTime=e=>{const t=Date.parse(e.r.raw?.activityTime||e.r.raw?.date||"");return Number.isFinite(t)?t:Date.parse(e.r.date)};
  const events=[...trades.map(t=>({...t,kind:"trade"})),...divs.map(x=>({...x,kind:"div"}))].sort((a,b)=>a.r.date.localeCompare(b.r.date)||(a.kind!==b.kind?a.kind==="div"?-1:1:eventTime(a)-eventTime(b))||String(a.r.key).localeCompare(String(b.r.key)));
- let lots=[],qty=0,all=empty(),cycle=empty(),started=false,realizedYtd=0,cycleStart=null,opening=false;
+ let lots=[],qty=0,all=empty(),cycle=empty(),started=false,realizedYtd=0,cycleStart=null,opening=false,rocBasis=0;
  const credit=(k,v)=>{all[k]+=v;cycle[k]+=v};
  for(const e of events){
-  if(e.kind==="div"){if(!started)return fail("Dividend before first recorded purchase; opening history missing");credit("dividends",e.amount);continue}
+  if(e.kind==="div"){if(!started)return fail("Distribution before first recorded purchase; opening history missing");
+   if(e.distributionKind==="roc"){
+    if(qty<=eps||trades.some(t=>t.side==="sell"&&t.r.date>=e.r.date))return fail("Return of capital: subsequent sale or uncertain share entitlement requires basis review");
+    if(trades.some(t=>t.r.date===e.r.date))return fail("Return of capital: same-day position activity requires basis review");
+    const openCost=lots.reduce((s,l)=>s+l.cost,0);
+    if(rocBasis+e.amount>openCost+.005)return fail("Return of capital exceeds reconstructed open basis; review required");
+    rocBasis+=e.amount;
+   }
+   credit("dividends",e.amount);continue}
   if(e.side==="buy"){
    if(e.opening)opening=true;
    if(qty<=eps){cycle=empty();cycleStart=e.r.date;started=true}
@@ -114,11 +125,11 @@ function evaluate(input,holding,year,reviews={}){
    const gain=e.cash-cost;credit("sales",e.cash);credit("realized",gain);if(e.r.date.slice(0,4)===year)realizedYtd+=gain;
   }
  }
- const reconstructedBasis=lots.reduce((a,l)=>a+l.cost,0),expected=n(holding.basis),value=n(holding.value),shares=n(holding.quantity);
+ const reconstructedBasis=lots.reduce((a,l)=>a+l.cost,0)-rocBasis,expected=n(holding.basis),value=n(holding.value),shares=n(holding.quantity);
  if(shares===null||expected===null||value===null||shares<=0||!near(qty,shares,Math.max(.00001,shares*1e-7)))return fail("Recorded quantities do not match current holdings");
  if(!near(reconstructedBasis,expected,Math.max(.50,expected*.0005)))return fail("Reconstructed FIFO basis differs from broker basis");
  const metrics=(x)=>{const capital=x.buys-x.reinvested,net=x.buys-x.sales-x.dividends,profit=value-net,recovered=x.sales+x.dividends-x.reinvested;return {profit,capital,net,recovered,returnPct:capital>0?100*profit/capital:null,recoveredPct:capital>0?100*recovered/capital:null,effective:net/shares}};
- return {ok:true,estimate:true,shares,realizedYtd,realizedAll:all.realized,cycle:metrics(cycle),all:metrics(all),cycleStart,firstDate:rows[0].date,opening,reason:opening?"Transfer opening-basis estimate; earlier ownership history excluded. Quantity and basis reconcile; not lifetime or official tax-lot performance.":"Recorded-history FIFO estimate; quantity and basis reconcile, historical completeness not independently verified."};
+ return {ok:true,estimate:true,shares,realizedYtd,realizedAll:all.realized,cycle:metrics(cycle),all:metrics(all),cycleStart,firstDate:rows[0].date,opening,reason:(opening?"Transfer opening-basis estimate; earlier ownership history excluded. Quantity and basis reconcile; not lifetime or official tax-lot performance.":"Recorded-history FIFO estimate; quantity and basis reconcile, historical completeness not independently verified.")+(rocBasis?" Return of capital included once; remaining aggregate basis reduction reconciles.":"")};
 }
 function positionResults(positions){
  const rows=window.marketDashboardIncome?.performanceRows?.(),out=new Map();if(!rows)return out;
