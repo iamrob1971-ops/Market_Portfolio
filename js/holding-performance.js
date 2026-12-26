@@ -131,6 +131,58 @@ function evaluate(input,holding,year,reviews={}){
  const metrics=(x)=>{const capital=x.buys-x.reinvested,net=x.buys-x.sales-x.dividends,profit=value-net,recovered=x.sales+x.dividends-x.reinvested;return {profit,capital,net,recovered,returnPct:capital>0?100*profit/capital:null,recoveredPct:capital>0?100*recovered/capital:null,effective:net/shares}};
  return {ok:true,estimate:true,shares,realizedYtd,realizedAll:all.realized,cycle:metrics(cycle),all:metrics(all),cycleStart,firstDate:rows[0].date,opening,reason:(opening?"Transfer opening-basis estimate; earlier ownership history excluded. Quantity and basis reconcile; not lifetime or official tax-lot performance.":"Recorded-history FIFO estimate; quantity and basis reconcile, historical completeness not independently verified.")+(rocBasis?" Return of capital included once; remaining aggregate basis reduction reconciles.":"")};
 }
+// Recover only flat-to-flat trade cycles whose share boundaries can be
+// independently anchored to the current broker quantity. Never invent opening lots.
+function partialRealized(rows,holding,year,reviews={}){
+ const shares=n(holding.quantity);if(shares===null||shares<0||!rows.length||rows.some(r=>r.includeInReporting&&distributionKind(r)==="roc"))return null;
+ const keys=new Set();if(rows.some(r=>!r.key||keys.has(r.key)||!keys.add(r.key)||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)))return null;
+ const days=new Map();for(const r of rows){if(!days.has(r.date))days.set(r.date,[]);days.get(r.date).push(r)}
+ const records=[];let q=shares;
+ for(const [date,rs] of [...days.entries()].sort((a,b)=>b[0].localeCompare(a[0]))){
+  const events=[];let unknown=false,roc=false;
+  for(const r of rs){
+   if(!r.includeInReporting){if(r.review)unknown=true;continue}
+   const kind=distributionKind(r);if(kind){if(kind==="roc")roc=true;continue}
+   const cat=String(r.category||r.type||"").toUpperCase();
+   if(["MONEY_MARKET_INCOME","INTEREST","INTEREST_EXPENSE","TAX","DEPOSIT","WITHDRAWAL","CASH_SWEEP","CASHRECEIPT","CASHDISBURSEMENT"].includes(cat))continue;
+   if(isTransfer(r)){
+    const v=reviews[r.key];if(v?.fingerprint===fingerprint(r)&&v.mode==="cash")continue;
+    let delta=null;
+    if(v?.fingerprint===fingerprint(r)&&v.mode==="opening")delta=v.quantity;
+    else {const raw=r.raw||{},legs=(raw.transferItems||[]).filter(x=>x.symbol&&!/^CURRENCY_/.test(x.symbol)&&!x.feeType),qty=legs.length===1&&sym(legs[0].symbol)===sym(r.symbol)?n(legs[0].amount):!legs.length?n(raw.quantity):null,desc=String(r.description||"");
+     if(qty!==null&&qty>eps&&(/\b(?:transfer(?:red)? in|incoming transfer|received (?:from|via)|transfer from|acat(?:s)? in)\b/i.test(desc)||legs.length===1&&String(legs[0].positionEffect).toUpperCase()==="OPENING"))delta=qty;
+     else if(qty!==null&&Math.abs(qty)>eps&&(/\b(?:transfer(?:red)? out|outgoing transfer|transfer to|acat(?:s)? out)\b/i.test(desc)||legs.length===1&&String(legs[0].positionEffect).toUpperCase()==="CLOSING"))delta=-Math.abs(qty);
+    }
+    if(delta===null){unknown=true;continue}events.push({delta,barrier:true,r});continue;
+   }
+   const t=trade(r);if(!t||t.error){unknown=true;continue}events.push({...t,delta:t.side==="buy"?t.qty:-t.qty,barrier:!!t.reinvest,r});
+  }
+  // No assumption about intra-day direction; carry through only unambiguous days.
+  if(unknown||events.length>1&&events.some(x=>x.delta>0)||events.some(x=>x.barrier)&&events.length>1||events.some(x=>x.delta>0)&&events.some(x=>x.delta<0))break;
+  if(!events.length){if(roc)records.unshift({date,before:q,after:q,events:[],barrier:true});continue;}
+  const delta=events.reduce((s,t)=>s+t.delta,0),before=q-delta;if(before<-eps)break;
+  records.unshift({date,before:Math.abs(before)<eps?0:before,after:Math.abs(q)<eps?0:q,events,barrier:roc||events.some(x=>x.barrier)});q=Math.max(0,before);
+ }
+ let cycle=null,all=0,ytd=0,count=0,ytdCount=0,cycles=[];
+ for(const day of records){
+  if(day.barrier){cycle=null;continue;}
+  if(day.before===0&&day.events.some(t=>t.side==="buy"))cycle={start:day.date,lots:[],gain:0,ytd:0,sales:0,ytdSales:0};
+  if(!cycle)continue;
+  for(const t of day.events){
+   if(t.side==="buy")cycle.lots.push({qty:t.qty,cost:t.cash});
+   else{let left=t.qty,cost=0;while(left>eps&&cycle.lots.length){const l=cycle.lots[0],take=Math.min(left,l.qty),part=l.cost*take/l.qty;cost+=part;left-=take;l.qty-=take;l.cost-=part;if(l.qty<=eps)cycle.lots.shift();}
+    if(left>eps){cycle=null;break}const gain=t.cash-cost;cycle.gain+=gain;cycle.sales++;if(day.date.slice(0,4)===year){cycle.ytd+=gain;cycle.ytdSales++;}
+   }
+  }
+  if(cycle&&day.after===0){if(cycle.sales&&cycle.lots.length===0){all+=cycle.gain;ytd+=cycle.ytd;count+=cycle.sales;ytdCount+=cycle.ytdSales;cycles.push({start:cycle.start,end:day.date,gain:cycle.gain,sales:cycle.sales});}cycle=null;}
+ }
+ return count?{all,ytd:ytdCount?ytd:null,count,ytdCount,cycles,reason:"Independently reconstructed closed ownership cycles, anchored to current share quantity through known position movements. Other realized results may be missing; not official tax lots."}:null;
+}
+function addPartial(proxy,partial){
+ if(!proxy)return null;const realized=partial?.all??0,historyProfit=proxy.profit===null?null:proxy.profit+realized;
+ return {...proxy,historyProfit,historyReturnPct:historyProfit!==null&&proxy.basis>0?100*historyProfit/proxy.basis:null,reason:proxy.reason.replace("Excludes realized gains/losses","Current-cycle fallback excludes realized gains/losses")+(partial?" History includes known realized results. "+partial.reason:" No independently reconstructed realized results available.")};
+}
+
 function positionResults(positions){
  const rows=window.marketDashboardIncome?.performanceRows?.(),out=new Map();if(!rows)return out;
  const groups=new Map(),inventory=state.accounts||[],resolve=resolveAccounts(inventory,rows),byKey=new Map(),unmatched=new Map();
@@ -144,7 +196,7 @@ function positionResults(positions){
   // Still flag it, and never assign it to the current account by ticker alone.
   if(ambiguous.length){result.reason+=" Retired/unmatched account activity exists and is excluded from this account.";result.unmatched=ambiguous;}
   result.reviewRows=ownRows;result.reviewScope={account:state.accounts.find(a=>a.id===hs[0].accountId)?.name||hs[0].accountId,symbol:hs[0].symbol};result.holding=holding;result.automatic=automatic;
-  if(!result.ok)result.proxy=basisProxy(holding,ownRows);
+  if(!result.ok){result.partialRealized=partialRealized(ownRows,holding,String(new Date().getFullYear()),automatic);result.proxy=addPartial(basisProxy(holding,ownRows),result.partialRealized);}
   const sorted=hs.slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));out.set(sorted[0].id,result);for(const h of sorted.slice(1))out.set(h.id,{duplicate:true,reason:"Performance shown once for all lots in this account/security"});}
  return out;
 }
@@ -156,14 +208,15 @@ function reviewDialog(result){
  const groups=result.children||[result],reviews=reviewMap(),fmt=x=>x==null?"—":money(x);
  dialog.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 style="margin:0">Review performance activity</h2><button type="button" class="btn secondary" data-review-close>Close ×</button></div><p class="muted">Original brokerage transactions are not changed. Verified review decisions are stored separately and synchronized with account configuration. A transfer is not a sale or a new cash purchase.</p><p id="performance-review-status" role="status">'+esc(window.marketConfigSync?.performanceReviewStatus?.()||"Local only")+'</p>';
  const close=dialog.querySelector("[data-review-close]");close.onclick=()=>dialog.close();
- const sections=document.createElement("div");dialog.append(sections);if(result.children&&result.proxy){const summary=document.createElement("p");summary.textContent="Combined estimate: "+fmt(result.proxy.profit)+" economic P&L · "+(result.proxy.returnPct==null?"—":pct(result.proxy.returnPct))+" return · "+fmt(result.proxy.effective)+" effective cost/share · "+fmt(result.proxy.dividends)+" recorded distributions. Excludes realized gains/losses.";sections.append(summary);}
+ const sections=document.createElement("div");dialog.append(sections);if(result.children&&result.proxy){const summary=document.createElement("p");summary.textContent="Combined estimate: "+fmt(result.proxy.profit)+" economic P&L · "+(result.proxy.returnPct==null?"—":pct(result.proxy.returnPct))+" return · "+fmt(result.proxy.effective)+" effective cost/share · "+fmt(result.proxy.dividends)+" recorded distributions. History P&L including known realized: "+fmt(result.proxy.historyProfit)+". Other realized results may be missing.";sections.append(summary);}
  const node=(parent,tag,text)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el};
  for(const g of groups){
   const section=document.createElement("section");section.style.cssText="border-top:1px solid #607086;padding:12px 0";sections.append(section);
   node(section,"h3",(g.reviewScope?.symbol||"Security")+" · "+(g.reviewScope?.account||"Account"));
   node(section,"p",g.reason||"No reconciled activity");
+  if(g.partialRealized){node(section,"p","Partial realized history: "+fmt(g.partialRealized.all)+" · "+g.partialRealized.count+" independently reconstructed sale(s).");for(const c of g.partialRealized.cycles||[])node(section,"p",c.start+" – "+c.end+" · closed cycle realized "+fmt(c.gain));}
   if(g.holding)node(section,"p","Current quantity: "+g.holding.quantity+" · Broker basis: "+fmt(g.holding.basis)+" · Market value: "+fmt(g.holding.value));
-  if(g.proxy)node(section,"p","Recorded distributions: "+fmt(g.proxy.dividends)+" · Approx. dividend-adjusted cost/share: "+fmt(g.proxy.effective)+" · Approx. economic P&L: "+fmt(g.proxy.profit)+" · Approx. return: "+(g.proxy.returnPct==null?"—":pct(g.proxy.returnPct))+" (excludes realized gains/losses; not reconstructed ownership-cycle performance)");
+  if(g.proxy)node(section,"p","Recorded distributions: "+fmt(g.proxy.dividends)+" · Approx. dividend-adjusted cost/share: "+fmt(g.proxy.effective)+" · Approx. economic P&L: "+fmt(g.proxy.profit)+" · Approx. return: "+(g.proxy.returnPct==null?"—":pct(g.proxy.returnPct))+" (current-cycle fallback excludes realized gains/losses; history P&L including known realized: "+fmt(g.proxy.historyProfit)+")");
   const rows=g.reviewRows||[],transfer=rows.filter(isTransfer);
   for(const r of transfer){
    const detail=document.createElement("div");detail.style.cssText="padding:12px;border:1px solid #607086;border-radius:7px;margin:8px 0";section.append(detail);
@@ -190,27 +243,29 @@ function reviewDialog(result){
 }
 document.addEventListener("click",e=>{const b=e.target.closest("[data-performance-review]");if(!b)return;const result=registry.get(b.dataset.performanceReview);if(result){e.preventDefault();e.stopPropagation();reviewDialog(result);}},true);
 const fields=["realizedYtd","realizedAll","economicCycle","economicCyclePct","economicAll","economicAllPct","effectiveCost","capitalRecovered"];
-const proxyFields={effectiveCost:"effective",economicCycle:"profit",economicAll:"profit",economicCyclePct:"returnPct",economicAllPct:"returnPct"};
-function get(result,key){if(!result?.ok)return result?.proxy?.[proxyFields[key]]??null;return {realizedYtd:result.realizedYtd,realizedAll:result.realizedAll,economicCycle:result.cycle.profit,economicCyclePct:result.cycle.returnPct,economicAll:result.all.profit,economicAllPct:result.all.returnPct,effectiveCost:result.cycle.effective,capitalRecovered:result.cycle.recoveredPct}[key]??null}
+const proxyFields={effectiveCost:"effective",economicCycle:"profit",economicAll:"historyProfit",economicCyclePct:"returnPct",economicAllPct:"historyReturnPct"};
+function get(result,key){if(!result?.ok){if(key==="realizedAll")return result?.partialRealized?.all??null;if(key==="realizedYtd")return result?.partialRealized?.ytd??null;return result?.proxy?.[proxyFields[key]]??null;}return {realizedYtd:result.realizedYtd,realizedAll:result.realizedAll,economicCycle:result.cycle.profit,economicCyclePct:result.cycle.returnPct,economicAll:result.all.profit,economicAllPct:result.all.returnPct,effectiveCost:result.cycle.effective,capitalRecovered:result.cycle.recoveredPct}[key]??null}
 function combined(results){
  const rs=results.filter(x=>!x?.duplicate);if(!rs.length||rs.some(x=>!x?.ok)){
+ const realized=rs.map(r=>({all:get(r,"realizedAll"),ytd:get(r,"realizedYtd"),count:r?.partialRealized?.count??0})),known=realized.filter(r=>r.all!==null),ytdKnown=realized.filter(r=>r.ytd!==null),partial=known.length?{all:known.reduce((s,r)=>s+r.all,0),ytd:ytdKnown.length?ytdKnown.reduce((s,r)=>s+r.ytd,0):null,count:known.reduce((s,r)=>s+r.count,0),reason:"Partial combined realized result; includes reconciled accounts and independently reconstructed closed cycles. Other results may be missing."}:null;
  const proxies=rs.map(r=>r?.holding?basisProxy(r.holding,r.reviewRows||[]):null);
  let proxy=null;
  if(proxies.length&&proxies.every(Boolean)){
   const sum=k=>proxies.reduce((s,r)=>s+r[k],0),basis=sum("basis"),net=sum("net"),shares=sum("shares"),dividends=sum("dividends"),value=proxies.every(r=>r.value!==null)?sum("value"):null,profit=value===null?null:value-net;
   proxy={basis,net,shares,dividends,value,profit,effective:net/shares,returnPct:profit!==null&&basis>0?100*profit/basis:null,reason:"Combined approximation across all included accounts, using the same basis/distribution method for every account. Economic P&L = current value − current broker basis + all recorded account/security distributions; return % = economic P&L ÷ current broker basis; effective cost = (basis − distributions) ÷ shares. Excludes realized gains/losses; distributions may relate to previously sold shares; recorded history may be incomplete. Not a reconstructed cycle/history return."};
  }
- return {ok:false,proxy,children:rs,reason:"One or more accounts lack reconciled history: "+(rs.find(x=>!x?.ok)?.reason||"No history")};
+ if(proxy){proxy=addPartial(proxy,partial);if(partial)proxy.reason+=" History includes known realized results from reconciled accounts and/or closed cycles.";}
+ return {ok:false,proxy,partialRealized:partial,children:rs,reason:"One or more accounts lack reconciled history: "+(rs.find(x=>!x?.ok)?.reason||"No history")};
  }
  const sum=fn=>rs.reduce((s,r)=>s+fn(r),0),shares=sum(r=>r.shares),merge=k=>{const capital=sum(r=>r[k].capital),profit=sum(r=>r[k].profit),net=sum(r=>r[k].net),recovered=sum(r=>r[k].recovered);return {capital,profit,net,recovered,returnPct:capital>0?100*profit/capital:null,effective:shares>0?net/shares:null,recoveredPct:capital>0?100*recovered/capital:null}};
  return {ok:true,children:rs,shares,realizedYtd:sum(r=>r.realizedYtd),realizedAll:sum(r=>r.realizedAll),cycle:merge("cycle"),all:merge("all"),reason:"Combined reconciled account/security estimates; current cycles may start on different dates."+(rs.some(r=>r.opening)?" Transfer opening basis included; earlier ownership history excluded.":"")};
 }
 function markup(result,key){
- const v=get(result,key),approx=!result?.ok&&!!proxyFields[key]&&v!==null,tip=esc(approx?result.proxy.reason:result?.reason||"Load recorded trade history first."),reviewId=result&&(result.reviewRows||result.children)?registerReview(result):null;
+ const v=get(result,key),approx=!result?.ok&&v!==null,tip=esc(approx?(key==="realizedAll"||key==="realizedYtd"?result.partialRealized?.reason:result.proxy?.reason)||result.reason:result?.reason||"Load recorded trade history first."),reviewId=result&&(result.reviewRows||result.children)?registerReview(result):null;
  const reviewAttr=reviewId?' data-performance-review="'+reviewId+'"':"";
  if(v===null)return '<button type="button" class="btn secondary" data-performance-reason="'+tip+'"'+reviewAttr+' title="'+tip+'" style="padding:0 4px;border:none;background:transparent">—</button>';
  const percent=["economicCyclePct","economicAllPct","capitalRecovered"].includes(key),color=key==="effectiveCost"||key==="capitalRecovered"?"":v>=0?"positive":"negative";
  return '<span class="'+color+'" title="'+tip+'">'+(approx?'≈ ':'')+(percent?pct(v):money(v))+' *</span>'+(reviewId&&(approx||result.opening||result.children?.some(r=>r.opening))?'<button type="button" class="btn secondary"'+reviewAttr+' title="Review activity" aria-label="Review activity" style="padding:0 3px;border:none;background:transparent">ⓘ</button>':'');
 }
-window.marketPerformance={fields,evaluate,trade,positionResults,combined,get,markup,validReviews,basisProxy,autoOpening,clearReviewRegistry,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
+window.marketPerformance={fields,evaluate,trade,positionResults,combined,get,markup,validReviews,basisProxy,partialRealized,addPartial,autoOpening,clearReviewRegistry,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
 })();
