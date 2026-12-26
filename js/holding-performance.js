@@ -37,8 +37,39 @@ function trade(r){
  if(fee!==null&&Math.abs(fee)>.005){const expected=gross+(side==="buy"?1:-1)*Math.abs(fee);if(expected<=0)return {error:"Invalid net proceeds after fee"};if(near(net,expected,tolerance)){}else if(near(net,gross,.05))net=expected;else return {error:"Execution value and reported fee do not reconcile"};}else if(!near(net,gross,tolerance))return {error:"Execution value does not reconcile to net cash"};
  return {side,qty,cash:net,reinvest:side==="buy"&&reinvest};
 }
+
+// Reviews are an overlay only. A changed source record invalidates its saved decision.
+const isTransfer=r=>["TRANSFER","INTERNAL_JOURNAL","JOURNAL","JOURNALED","ACAT","ACATS"].includes(String(r.category||r.type||"").toUpperCase());
+const fingerprint=r=>JSON.stringify([r.date,r.symbol,r.category,r.type,r.currency,r.amount,r.raw?.quantity??null,r.raw?.transferItems??null,r.description,r.includeInReporting,!!r.review]);
+function validReviews(d){return !!d&&d.kind==="performance-reviews-v1"&&Array.isArray(d.records)&&d.records.length<=2000&&JSON.stringify(d).length<=55000&&new Set(d.records.map(x=>x?.key)).size===d.records.length&&d.records.every(x=>x&&typeof x.key==="string"&&x.key.length>0&&x.key.length<=1000&&typeof x.fingerprint==="string"&&x.fingerprint.length<=16000&&["cash","opening","reset"].includes(x.mode)&&(x.mode!=="opening"||typeof x.quantity==="number"&&Number.isFinite(x.quantity)&&x.quantity>0&&typeof x.basis==="number"&&Number.isFinite(x.basis)&&x.basis>=0)&&typeof x.updatedAt==="string");}
+const reviewMap=()=>Object.fromEntries((state.performanceReviews?.records||[]).map(x=>[x.key,x]));
+// Fallback is deliberately a different metric from reconstructed cycle cost.
+function basisProxy(holding,rows){
+ const basis=n(holding.basis),shares=n(holding.quantity);
+ if(basis===null||basis<0||shares===null||shares<=eps||!rows.length)return null;
+ let dividends=0,count=0,seen=new Set();
+ for(const r of rows){if(String(r.category||r.type).toUpperCase()!=="DIVIDEND")continue;
+  if(!r.key||seen.has(r.key)||r.review)return null;seen.add(r.key);
+  if(!r.includeInReporting)continue;
+  const a=n(r.amount);if(r.currency!=="USD"||a===null||a<0||/return of capital|non.?dividend distribution|capital gain distribution/i.test(r.description||""))return null;dividends+=a;count++;
+ }
+ return {basis,shares,dividends,count,net:basis-dividends,effective:(basis-dividends)/shares,reason:"Approximate dividend-adjusted broker basis: (current broker basis − all recorded account/security dividends) ÷ current shares. Distributions may relate to previously sold shares; history may be incomplete. Not reconstructed cycle cost or tax basis."};
+}
+function autoOpening(rows,holding,reviews){
+ const transfers=rows.filter(r=>isTransfer(r)&&r.includeInReporting&&!r.review&&(!reviews[r.key]||reviews[r.key].mode==="reset"||reviews[r.key].fingerprint!==fingerprint(r)));
+ if(transfers.length!==1)return reviews;
+ const r=transfers[0],raw=r.raw||{},legs=(raw.transferItems||[]).filter(x=>x.symbol&&!/^CURRENCY_/.test(x.symbol)&&!x.feeType);
+ const q=legs.length===1&&sym(legs[0].symbol)===sym(r.symbol)?n(legs[0].amount):!legs.length?n(raw.quantity):null;
+ // Require explicit incoming language or an opening security leg, plus a positive signed quantity.
+ if(r.currency!=="USD"||q===null||q<=eps||!( /\b(?:transfer(?:red)? in|incoming transfer|received (?:from|via)|transfer from|acat(?:s)? in)\b/i.test(r.description||"") || legs.length===1&&String(legs[0].positionEffect).toUpperCase()==="OPENING"))return reviews;
+ let qty=q,cost=0;
+ for(const x of rows){if(x===r||!x.includeInReporting)continue;if(isTransfer(x)||x.review)return reviews;const t=trade(x);if(t?.error||t?.side==="sell")return reviews;if(t){qty+=t.qty;cost+=t.cash;}}
+ const basis=n(holding.basis);if(basis===null||basis-cost<0||!near(qty,holding.quantity,Math.max(.00001,holding.quantity*1e-7)))return reviews;
+ return {...reviews,[r.key]:{key:r.key,fingerprint:fingerprint(r),mode:"opening",quantity:q,basis:basis-cost,automatic:true}};
+}
+
 const empty=()=>({buys:0,sales:0,dividends:0,reinvested:0,realized:0});
-function evaluate(input,holding,year){
+function evaluate(input,holding,year,reviews={}){
  const fail=reason=>({ok:false,reason});
  const rows=input.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.raw?.activityTime||a.raw?.date||"").localeCompare(String(b.raw?.activityTime||b.raw?.date||""))||String(a.key).localeCompare(String(b.key)));
  if(!rows.length)return fail("No recorded history for this account/security");
@@ -50,6 +81,13 @@ function evaluate(input,holding,year){
   const cat=String(r.category||r.type||"").toUpperCase();
   if(cat==="DIVIDEND"){const x=n(r.amount);if(r.currency!=="USD"||x===null||x<0||/return of capital|non.?dividend distribution|capital gain distribution/i.test(String(r.description||"")))return fail("Dividend/return-of-capital entry needs review");divs.push({r,amount:x});continue}
   if(["MONEY_MARKET_INCOME","INTEREST","INTEREST_EXPENSE","TAX","DEPOSIT","WITHDRAWAL","CASH_SWEEP","CASHRECEIPT","CASHDISBURSEMENT"].includes(cat))continue;
+  if(isTransfer(r)){
+   const review=reviews[r.key];
+   if(review&&review.fingerprint===fingerprint(r)&&r.includeInReporting&&!r.review){
+    if(review.mode==="cash")continue;
+    if(review.mode==="opening"&&r.currency==="USD"){trades.push({r,side:"buy",qty:review.quantity,cash:review.basis,reinvest:false,opening:true});continue;}
+   }
+  }
   const t=trade(r);if(t?.error)return fail(t.error);if(!t)return fail("Unsupported position activity: "+cat);trades.push({r,...t});
  }
  if(!trades.length)return fail("No recorded purchases or sales");
@@ -58,11 +96,12 @@ function evaluate(input,holding,year){
  for(const ts of days.values())if(ts.some(t=>t.side==="buy")&&ts.some(t=>t.side==="sell")){const times=ts.map(t=>t.r.raw?.activityTime||t.r.raw?.date);if(times.some(x=>!x||!String(x).includes("T")||!Number.isFinite(Date.parse(x)))||new Set(times.map(x=>Date.parse(x))).size!==times.length)return fail("Same-day buys and sales lack exact execution ordering");}
  const eventTime=e=>{const t=Date.parse(e.r.raw?.activityTime||e.r.raw?.date||"");return Number.isFinite(t)?t:Date.parse(e.r.date)};
  const events=[...trades.map(t=>({...t,kind:"trade"})),...divs.map(x=>({...x,kind:"div"}))].sort((a,b)=>a.r.date.localeCompare(b.r.date)||(a.kind!==b.kind?a.kind==="div"?-1:1:eventTime(a)-eventTime(b))||String(a.r.key).localeCompare(String(b.r.key)));
- let lots=[],qty=0,all=empty(),cycle=empty(),started=false,realizedYtd=0,cycleStart=null;
+ let lots=[],qty=0,all=empty(),cycle=empty(),started=false,realizedYtd=0,cycleStart=null,opening=false;
  const credit=(k,v)=>{all[k]+=v;cycle[k]+=v};
  for(const e of events){
   if(e.kind==="div"){if(!started)return fail("Dividend before first recorded purchase; opening history missing");credit("dividends",e.amount);continue}
   if(e.side==="buy"){
+   if(e.opening)opening=true;
    if(qty<=eps){cycle=empty();cycleStart=e.r.date;started=true}
    if(e.reinvest&&qty<=eps)return fail("Reinvestment without an existing position");
    lots.push({qty:e.qty,cost:e.cash});qty+=e.qty;credit("buys",e.cash);if(e.reinvest)credit("reinvested",e.cash);
@@ -78,31 +117,83 @@ function evaluate(input,holding,year){
  if(shares===null||expected===null||value===null||shares<=0||!near(qty,shares,Math.max(.00001,shares*1e-7)))return fail("Recorded quantities do not match current holdings");
  if(!near(reconstructedBasis,expected,Math.max(.50,expected*.0005)))return fail("Reconstructed FIFO basis differs from broker basis");
  const metrics=(x)=>{const capital=x.buys-x.reinvested,net=x.buys-x.sales-x.dividends,profit=value-net,recovered=x.sales+x.dividends-x.reinvested;return {profit,capital,net,recovered,returnPct:capital>0?100*profit/capital:null,recoveredPct:capital>0?100*recovered/capital:null,effective:net/shares}};
- return {ok:true,estimate:true,shares,realizedYtd,realizedAll:all.realized,cycle:metrics(cycle),all:metrics(all),cycleStart,firstDate:rows[0].date,reason:"Recorded-history FIFO estimate; quantity and basis reconcile, historical completeness not independently verified."};
+ return {ok:true,estimate:true,shares,realizedYtd,realizedAll:all.realized,cycle:metrics(cycle),all:metrics(all),cycleStart,firstDate:rows[0].date,opening,reason:opening?"Transfer opening-basis estimate; earlier ownership history excluded. Quantity and basis reconcile; not lifetime or official tax-lot performance.":"Recorded-history FIFO estimate; quantity and basis reconcile, historical completeness not independently verified."};
 }
 function positionResults(positions){
  const rows=window.marketDashboardIncome?.performanceRows?.(),out=new Map();if(!rows)return out;
- const groups=new Map(),inventory=state.accounts||[],resolve=resolveAccounts(inventory,rows),byKey=new Map(),unmatched=new Set();
- for(const r of rows){const id=resolve(r);if(!id){if(r.symbol)unmatched.add(canon(r.broker)+"|"+sym(r.symbol));continue}if(!r.symbol)continue;const k=JSON.stringify([id,sym(r.symbol)]);if(!byKey.has(k))byKey.set(k,[]);byKey.get(k).push(r)}
+ const groups=new Map(),inventory=state.accounts||[],resolve=resolveAccounts(inventory,rows),byKey=new Map(),unmatched=new Map();
+ for(const r of rows){const id=resolve(r);if(!id){if(r.symbol){const k=canon(r.broker)+"|"+sym(r.symbol);if(!unmatched.has(k))unmatched.set(k,[]);unmatched.get(k).push(r);}continue}if(!r.symbol)continue;const k=JSON.stringify([id,sym(r.symbol)]);if(!byKey.has(k))byKey.set(k,[]);byKey.get(k).push(r)}
  for(const h of positions){if(!available(h)){out.set(h.id,{ok:false,reason:"Only USD long security positions supported"});continue}const key=JSON.stringify([h.accountId,sym(h.symbol)]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(h)}
  for(const [key,hs] of groups){const broker=canon(inventory.find(a=>a.id===hs[0].accountId)?.broker),all=state.holdings.filter(h=>h.accountId===hs[0].accountId&&sym(h.symbol)===sym(hs[0].symbol)&&available(h));
   const invalid=all.some(h=>n(basisUSD(h))===null||n(estimatedValue(h))===null),holding={quantity:all.reduce((s,h)=>s+Number(h.quantity),0),basis:invalid?null:all.reduce((s,h)=>s+Number(basisUSD(h)),0),value:invalid?null:all.reduce((s,h)=>s+Number(estimatedValue(h)),0)};
-  const result=unmatched.has(broker+"|"+sym(hs[0].symbol))?{ok:false,reason:"Unmatched brokerage account activity"}:evaluate(byKey.get(key)||[],holding,String(new Date().getFullYear()));
+  const ownRows=byKey.get(key)||[],ambiguous=unmatched.get(broker+"|"+sym(hs[0].symbol))||[],reviews=reviewMap(),automatic=autoOpening(ownRows,holding,reviews);
+  const result=evaluate(ownRows,holding,String(new Date().getFullYear()),automatic);if(result.ok&&Object.values(automatic).some(r=>r.automatic))result.reason+=" Incoming transfer basis inferred from broker basis less recorded buys; no recorded sales.";
+  // Unmatched activity from an old account does not nullify a separately reconciled account.
+  // Still flag it, and never assign it to the current account by ticker alone.
+  if(ambiguous.length){result.reason+=" Retired/unmatched account activity exists and is excluded from this account.";result.unmatched=ambiguous;}
+  result.reviewRows=ownRows;result.reviewScope={account:state.accounts.find(a=>a.id===hs[0].accountId)?.name||hs[0].accountId,symbol:hs[0].symbol};result.holding=holding;result.automatic=automatic;
+  if(!result.ok)result.proxy=basisProxy(holding,ownRows);
   const sorted=hs.slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));out.set(sorted[0].id,result);for(const h of sorted.slice(1))out.set(h.id,{duplicate:true,reason:"Performance shown once for all lots in this account/security"});}
  return out;
 }
+// The registry is rebuilt for each render; the dialog holds its own snapshot.
+let registry=new Map(),sequence=0;function registerReview(result){if(!result.reviewId)result.reviewId="p"+(++sequence);registry.set(result.reviewId,result);return result.reviewId;}
+function clearReviewRegistry(){registry.clear();}
+function reviewDialog(result){
+ let dialog=document.getElementById("performance-review-dialog");if(!dialog){dialog=document.createElement("dialog");dialog.id="performance-review-dialog";dialog.style.cssText="width:min(920px,94vw);max-height:87vh;overflow:auto;background:#18232e;color:#e4edf5;border:1px solid #607086;border-radius:12px;padding:18px;box-sizing:border-box";dialog.setAttribute("aria-label","Review performance activity");document.body.append(dialog);}
+ const groups=result.children||[result],reviews=reviewMap(),fmt=x=>x==null?"—":money(x);
+ dialog.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 style="margin:0">Review performance activity</h2><button type="button" class="btn secondary" data-review-close>Close ×</button></div><p class="muted">Original brokerage transactions are not changed. Verified review decisions are stored separately and synchronized with account configuration. A transfer is not a sale or a new cash purchase.</p><p id="performance-review-status" role="status">'+esc(window.marketConfigSync?.performanceReviewStatus?.()||"Local only")+'</p>';
+ const close=dialog.querySelector("[data-review-close]");close.onclick=()=>dialog.close();
+ const sections=document.createElement("div");dialog.append(sections);
+ const node=(parent,tag,text)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el};
+ for(const g of groups){
+  const section=document.createElement("section");section.style.cssText="border-top:1px solid #607086;padding:12px 0";sections.append(section);
+  node(section,"h3",(g.reviewScope?.symbol||"Security")+" · "+(g.reviewScope?.account||"Account"));
+  node(section,"p",g.reason||"No reconciled activity");
+  if(g.holding)node(section,"p","Current quantity: "+g.holding.quantity+" · Broker basis: "+fmt(g.holding.basis)+" · Market value: "+fmt(g.holding.value));
+  if(g.proxy)node(section,"p","Recorded distributions: "+fmt(g.proxy.dividends)+" · Approx. dividend-adjusted cost/share: "+fmt(g.proxy.effective)+" (not reconstructed ownership-cycle cost)");
+  const rows=g.reviewRows||[],transfer=rows.filter(isTransfer);
+  for(const r of transfer){
+   const detail=document.createElement("div");detail.style.cssText="padding:12px;border:1px solid #607086;border-radius:7px;margin:8px 0";section.append(detail);
+   const saved=reviews[r.key],auto=g.automatic?.[r.key]?.automatic?g.automatic[r.key]:null,active=saved?.fingerprint===fingerprint(r)&&saved.mode!=="reset"?saved:null;
+   node(detail,"strong",r.date+" · "+(r.category||r.type)+" · "+(r.accountLabel||r.accountId));
+   node(detail,"p",(r.description||"No description")+" · Cash amount: "+(r.amount??"—")+" "+(r.currency||"")+" · Reported quantity: "+(r.raw?.quantity??r.raw?.transferItems?.find(x=>sym(x.symbol)===sym(r.symbol))?.amount??"—"));
+   if(active||auto)node(detail,"p",active?"Saved review: "+active.mode+(active.mode==="opening"?" · "+active.quantity+" shares, "+fmt(active.basis):""):"Automatic inferred opening: "+auto.quantity+" shares · "+fmt(auto.basis));
+   if(!r.key||r.review||!r.includeInReporting){node(detail,"p","Source record is held for review in the transaction ledger; cannot override here.");continue;}
+   const form=document.createElement("form");form.innerHTML='<label>Resolution <select name="mode"><option value="reset">No override / use automatic rules</option><option value="opening">Verified incoming shares and transferred original basis</option><option value="cash">Verified cash-only movement (no shares transferred)</option></select></label><div data-opening style="display:flex;flex-wrap:wrap;gap:8px"><label>Transferred shares<input name="quantity" type="number" min="0.00000001" step="any"></label><label>Original total cost basis (USD)<input name="basis" type="number" min="0" step="any"></label></div><button type="submit" class="btn secondary">Save review</button>';detail.append(form);
+   const mode=form.elements.mode,qty=form.elements.quantity,basis=form.elements.basis;mode.value=active?.mode||"reset";qty.value=active?.quantity??auto?.quantity??r.raw?.quantity??"";basis.value=active?.basis??auto?.basis??"";
+   const toggle=()=>{const on=mode.value==="opening";form.querySelector("[data-opening]").hidden=!on;form.querySelector("[data-opening]").style.display=on?"flex":"none";qty.required=basis.required=on;};mode.onchange=toggle;toggle();
+   form.onsubmit=async e=>{e.preventDefault();const status=dialog.querySelector("#performance-review-status"),button=form.querySelector("button");if(window.marketConfigSync?.performanceReviewConflict?.()){status.textContent="Resolve performance review conflict in SharePoint before editing.";return;}
+    const record={key:r.key,fingerprint:fingerprint(r),mode:mode.value,updatedAt:new Date().toISOString()};if(record.mode==="opening"){record.quantity=Number(qty.value);record.basis=Number(basis.value);if(r.currency!=="USD"||!qty.value||!basis.value||record.quantity<=0||record.basis<0){status.textContent="Enter verified positive share quantity and original USD cost basis.";return;}}
+    if(record.mode!=="reset"&&!confirm(record.mode==="cash"?"Confirm this transaction moved no security shares.":"Confirm the entered incoming share quantity and original transferred cost basis (not transfer-date market value)."))return;
+    const old=state.performanceReviews,data={kind:"performance-reviews-v1",records:[...(old?.records||[]).filter(x=>x.key!==r.key),record].sort((a,b)=>a.key.localeCompare(b.key))};if(!validReviews(data)){status.textContent="Review data is invalid or exceeds the SharePoint configuration size limit.";return;}
+    button.disabled=true;try{state.performanceReviews=data;if(!window.marketConfigSync?.markPerformanceReviews?.()){state.performanceReviews=old;throw Error("Unable to queue review for sync.");}await save();status.textContent="Saved locally. Synchronizing…";await window.marketConfigSync.syncPerformanceReviews();status.textContent=window.marketConfigSync.performanceReviewStatus()+" · Close to inspect recalculated holdings.";button.textContent="Saved / update review";}catch(err){status.textContent=err.message;}finally{button.disabled=false;}
+   };
+  }
+  const history=document.createElement("details");section.append(history);node(history,"summary","Recorded transactions ("+rows.length+")");const tableNode=document.createElement("div");tableNode.style.cssText="max-height:280px;overflow:auto";history.append(tableNode);
+  for(const r of rows.slice().sort((a,b)=>b.date.localeCompare(a.date)))node(tableNode,"p",[r.date,r.category||r.type,r.amount+" "+r.currency,r.description||"",r.review?"Held for review":""].filter(Boolean).join(" · "));
+  if(g.unmatched?.length){const other=document.createElement("details");section.append(other);node(other,"summary","Unmatched account transactions (excluded) · "+g.unmatched.length);for(const r of g.unmatched)node(other,"p",[r.date,r.accountLabel||r.accountId,r.category,r.description].join(" · "));}
+ }
+ if(!dialog.open)dialog.showModal();
+}
+document.addEventListener("click",e=>{const b=e.target.closest("[data-performance-review]");if(!b)return;const result=registry.get(b.dataset.performanceReview);if(result){e.preventDefault();e.stopPropagation();reviewDialog(result);}},true);
 const fields=["realizedYtd","realizedAll","economicCycle","economicCyclePct","economicAll","economicAllPct","effectiveCost","capitalRecovered"];
-function get(result,key){if(!result?.ok)return null;return {realizedYtd:result.realizedYtd,realizedAll:result.realizedAll,economicCycle:result.cycle.profit,economicCyclePct:result.cycle.returnPct,economicAll:result.all.profit,economicAllPct:result.all.returnPct,effectiveCost:result.cycle.effective,capitalRecovered:result.cycle.recoveredPct}[key]??null}
+function get(result,key){if(!result?.ok)return key==="effectiveCost"?result?.proxy?.effective??null:null;return {realizedYtd:result.realizedYtd,realizedAll:result.realizedAll,economicCycle:result.cycle.profit,economicCyclePct:result.cycle.returnPct,economicAll:result.all.profit,economicAllPct:result.all.returnPct,effectiveCost:result.cycle.effective,capitalRecovered:result.cycle.recoveredPct}[key]??null}
 function combined(results){
- const rs=results.filter(x=>!x?.duplicate);if(!rs.length||rs.some(x=>!x?.ok))return {ok:false,reason:rs.find(x=>!x?.ok)?.reason||"One or more accounts lack reconciled history"};
+ const rs=results.filter(x=>!x?.duplicate);if(!rs.length||rs.some(x=>!x?.ok)){
+ const proxies=rs.map(r=>r?.holding?basisProxy(r.holding,r.reviewRows||[]):null);
+ const proxy=proxies.length&&proxies.every(Boolean)?{effective:proxies.reduce((s,r)=>s+r.net,0)/proxies.reduce((s,r)=>s+r.shares,0),reason:"Combined approximate dividend-adjusted broker basis across accounts; not reconstructed cycle cost. Recorded history may be incomplete."}:null;
+ return {ok:false,proxy,children:rs,reason:"One or more accounts lack reconciled history: "+(rs.find(x=>!x?.ok)?.reason||"No history")};
+ }
  const sum=fn=>rs.reduce((s,r)=>s+fn(r),0),shares=sum(r=>r.shares),merge=k=>{const capital=sum(r=>r[k].capital),profit=sum(r=>r[k].profit),net=sum(r=>r[k].net),recovered=sum(r=>r[k].recovered);return {capital,profit,net,recovered,returnPct:capital>0?100*profit/capital:null,effective:shares>0?net/shares:null,recoveredPct:capital>0?100*recovered/capital:null}};
- return {ok:true,shares,realizedYtd:sum(r=>r.realizedYtd),realizedAll:sum(r=>r.realizedAll),cycle:merge("cycle"),all:merge("all"),reason:"Combined reconciled account/security estimates; current cycles may start on different dates."};
+ return {ok:true,children:rs,shares,realizedYtd:sum(r=>r.realizedYtd),realizedAll:sum(r=>r.realizedAll),cycle:merge("cycle"),all:merge("all"),reason:"Combined reconciled account/security estimates; current cycles may start on different dates."+(rs.some(r=>r.opening)?" Transfer opening basis included; earlier ownership history excluded.":"")};
 }
 function markup(result,key){
- const v=get(result,key),tip=esc(result?.reason||"Load recorded trade history first.");
- if(v===null)return '<button type="button" class="btn secondary" data-performance-reason="'+tip+'" title="'+tip+'" style="padding:0 4px;border:none;background:transparent">—</button>';
+ const v=get(result,key),approx=key==="effectiveCost"&&!result?.ok&&result?.proxy,tip=esc(approx?result.proxy.reason:result?.reason||"Load recorded trade history first."),reviewId=result&&(result.reviewRows||result.children)?registerReview(result):null;
+ const reviewAttr=reviewId?' data-performance-review="'+reviewId+'"':"";
+ if(v===null)return '<button type="button" class="btn secondary" data-performance-reason="'+tip+'"'+reviewAttr+' title="'+tip+'" style="padding:0 4px;border:none;background:transparent">—</button>';
  const percent=["economicCyclePct","economicAllPct","capitalRecovered"].includes(key),color=key==="effectiveCost"||key==="capitalRecovered"?"":v>=0?"positive":"negative";
- return '<span class="'+color+'" title="'+tip+'">'+(percent?pct(v):money(v))+' *</span>';
+ return '<span class="'+color+'" title="'+tip+'">'+(approx?'≈ ':'')+(percent?pct(v):money(v))+' *</span>'+(reviewId&&(approx||result.opening||result.children?.some(r=>r.opening))?'<button type="button" class="btn secondary"'+reviewAttr+' title="Review activity" aria-label="Review activity" style="padding:0 3px;border:none;background:transparent">ⓘ</button>':'');
 }
-window.marketPerformance={fields,evaluate,trade,positionResults,combined,get,markup,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
+window.marketPerformance={fields,evaluate,trade,positionResults,combined,get,markup,validReviews,basisProxy,autoOpening,clearReviewRegistry,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
 })();
