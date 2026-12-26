@@ -9,7 +9,7 @@
  if(b==="schwab"&&a.connected?.provider==="schwab"){const m=last4(a.connected.maskedAccountNumber||a.connected.providerKey);if(m)add(masked,b+"|"+m,a.id);}}
  for(const r of rows){const b=canon(r.broker);if(b==="schwab"){const m=last4(r.accountLabel);if(m)add(historyMasks,b+"|"+m,r.accountId);}}
  let value=0,partial=false,matched=0;
- for(const r of rows){const b=canon(r.broker);if(r.category!=="DIVIDEND"||!brokers.has(b))continue;
+ for(const r of rows){const b=canon(r.broker);if((r.category!=="DIVIDEND"&&!window.marketTransactionPreview?.securityDistributionKind(r))||!brokers.has(b))continue;
  let ids=exact.get(b+"|"+r.accountId);
  if((!ids||ids.size!==1)&&b==="schwab"){const m=last4(r.accountLabel),k=b+"|"+m;if(m&&historyMasks.get(k)?.size===1&&masked.get(k)?.size===1)ids=masked.get(k);}
  if(!ids||ids.size!==1){partial=true;continue;}if(!selected.has([...ids][0]))continue;
@@ -27,7 +27,7 @@ function indexFor(period="ytd"){
  for(const a of inventory){const b=canon(a.broker);for(const id of [a.id,a.connected?.providerAccountId,a.connected?.providerKey,String(a.id).replace(/^snaptrade:/,"")].filter(Boolean))add(exact,b+"|"+id,a.id);if(b==="schwab"&&a.connected?.provider==="schwab"){const m=last4(a.connected.maskedAccountNumber||a.connected.providerKey);if(m)add(masked,b+"|"+m,a.id);}}
  for(const r of source){if(canon(r.broker)==="schwab"){const m=last4(r.accountLabel);if(m)add(historyMasks,"schwab|"+m,r.accountId);}}
  const seen=new Set();
- for(const r of source){if(r.category!=="DIVIDEND"||!r.symbol)continue;const b=canon(r.broker);let ids=exact.get(b+"|"+r.accountId);if((!ids||ids.size!==1)&&b==="schwab"){const m=last4(r.accountLabel),k=b+"|"+m;if(m&&historyMasks.get(k)?.size===1&&masked.get(k)?.size===1)ids=masked.get(k);}
+ for(const r of source){if(!window.marketTransactionPreview?.securityDistributionKind(r))continue;const b=canon(r.broker);let ids=exact.get(b+"|"+r.accountId);if((!ids||ids.size!==1)&&b==="schwab"){const m=last4(r.accountLabel),k=b+"|"+m;if(m&&historyMasks.get(k)?.size===1&&masked.get(k)?.size===1)ids=masked.get(k);}
   if(!ids||ids.size!==1){uncertain.add(b);continue}const id=[...ids][0],k=JSON.stringify([id,securityKey(r)]),entry=byKey.get(k)||{value:0,partial:false,count:0};
   if(r.key&&seen.has(r.key))continue;if(r.key)seen.add(r.key);
   if(!r.includeInReporting){if(r.review)entry.partial=true;byKey.set(k,entry);continue}
