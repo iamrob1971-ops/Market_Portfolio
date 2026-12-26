@@ -164,6 +164,7 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 .holding-metric-dialog h3{margin:0 0 10px;font-size:17px}
 .holding-metric-dialog p{line-height:1.55;margin:0 0 16px}
 .holding-metric-dialog form{text-align:right}
+.holdings-metrics-table tfoot td{font-weight:750;border-top:2px solid var(--border);white-space:nowrap}.holdings-dark .holdings-metrics-table tfoot td{border-color:#2d3c4d}
 </style><style>.holding-ticker-layout .holding-note-icon.note-pending,.holding-ticker-layout .holding-note-icon.note-local,#dashboard.dashboard-dark .holding-ticker-layout .holding-note-icon.note-pending,#holdings.holdings-dark .holding-ticker-layout .holding-note-icon.note-pending,#dashboard.dashboard-dark .holding-ticker-layout .holding-note-icon.note-local,#holdings.holdings-dark .holding-ticker-layout .holding-note-icon.note-local{color:#b77900;background:#fff2cd;border-color:#d5a94e}#dashboard.dashboard-dark .holding-ticker-layout .holding-note-icon.note-pending,#holdings.holdings-dark .holding-ticker-layout .holding-note-icon.note-pending,#dashboard.dashboard-dark .holding-ticker-layout .holding-note-icon.note-local,#holdings.holdings-dark .holding-ticker-layout .holding-note-icon.note-local{color:#ffd36e;background:#44351b;border-color:#886831}.holding-ticker-layout .holding-note-icon.note-error,#dashboard.dashboard-dark .holding-ticker-layout .holding-note-icon.note-error,#holdings.holdings-dark .holding-ticker-layout .holding-note-icon.note-error{color:#e05252;background:transparent;border-color:currentColor}</style></head><body>
 <header><div><h1>◈ Market Portfolio</h1><small>Local-first investment dashboard · Connected + manual</small></div><div class="row"><select class="top-select" id="ownerFilter" aria-label="Portfolio view"></select><button class="btn secondary" id="recalculate">↻ Recalculate</button></div></header>
 <main><div id="gatewayConnectionRibbon" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px"><span id="gatewayConnectionStatus" role="status" aria-live="polite" data-level="neutral">Azure / Microsoft: not checked</span><button type="button" class="btn secondary" id="gatewayCheck" style="padding:4px 9px;font-size:12px">Check connections</button><button type="button" class="btn secondary" id="gatewaySignIn" style="padding:4px 9px;font-size:12px">Microsoft sign-in</button></div><div class="note">Portfolio records stay in this browser. Connected brokerage accounts use secured snapshots through Azure; other accounts may be manual. Broker-reported equity is used for connected account totals. Market quotes are maintained separately. Never enter brokerage credentials here.</div>
@@ -404,7 +405,18 @@ function sortedHoldings(rows,income=new Map(),received=new Map(),performance=new
   return (holdingsSort.direction==="asc"?result:-result)||(a.i-b.i);
  }).map(x=>x.h);
 }
-function holdingsTable(headers,rows){
+function economicHistoryTotal(results,hidden=false){
+ const rows=results.filter(r=>!r?.duplicate),known=rows.map(r=>({r,value:window.marketPerformance?.get(r,"economicAll")})).filter(x=>typeof x.value==="number"&&Number.isFinite(x.value));
+ const value=known.length?known.reduce((sum,x)=>sum+x.value,0):null,approx=known.some(x=>!x.r.ok),missing=rows.length-known.length;
+ const title=hidden?"Balances hidden.":"Economic P&L history total for all matching rows, including those beyond the display limit. "+known.length+" of "+rows.length+" non-duplicate rows have a value; "+missing+" unavailable. "+(approx?"Includes dividend-adjusted approximations excluding realized gains/losses. ":"")+"Recorded history coverage is not independently verified.";
+ const text=hidden?"****":value===null?"—":(approx?"≈ ":"")+(value>0?"+":"")+money(value)+(missing?" (partial)":" *");
+ const tone=hidden||value===null?"":value>0?"positive":value<0?"negative":"";
+ return {text,title,tone,html:'<span class="'+tone+'" title="'+esc(title)+'">'+esc(text)+'</span>'};
+}
+function economicOnlyFooter(defs,total){
+ return '<tfoot><tr>'+defs.map(([k],index)=>'<td class="'+(holdingNumericColumns.has(k)?"num":"")+'">'+(k==="economicAll"?total.html:index===0?"FILTERED TOTAL":"")+'</td>').join("")+'</tr></tfoot>';
+}
+function holdingsTable(headers,rows,footer=""){
  if(!rows.length)return table(headers,rows);
  const defs=new Map(holdingDisplayDefs().map(([key,name])=>[name,key]));
  const head=headers.map(name=>{
@@ -414,7 +426,7 @@ function holdingsTable(headers,rows){
   const content=sortKey?'<button type="button" class="holdings-sort" data-holdings-sort="'+esc(sortKey)+'" aria-label="Sort by '+esc(name)+'"'+holdingMetricTitle(key)+'>'+label+indicator+'</button>':'<span class="holding-header-text">'+label+'</span>';
   return '<th class="'+(holdingNumericColumns.has(key)?"num ":"")+(holdingCompactHeader(key)?"holding-single-head":"")+'"'+(active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'')+holdingMetricTitle(key)+'><span class="holding-header-label">'+content+holdingMetricHelp(key,name)+'</span></th>';
  }).join("");
- return '<div class="tablewrap"><table class="holdings-metrics-table"><thead><tr>'+head+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div>';
+ return '<div class="tablewrap"><table class="holdings-metrics-table"><thead><tr>'+head+'</tr></thead><tbody>'+rows.join("")+'</tbody>'+footer+'</table></div>';
 }
 function toast(s){$("toast").textContent=s;$("toast").style.display="block";setTimeout(()=>$("toast").style.display="none",2600)}
 function indexedDBOpen(){return new Promise((res,rej)=>{const request=indexedDB.open("MarketPortfolioV1",1);request.onupgradeneeded=()=>request.result.createObjectStore("store");request.onsuccess=()=>res(request.result);request.onerror=()=>rej(request.error)})}
@@ -807,7 +819,9 @@ function renderCombinedHoldings(){
  const allMatched=matches.flatMap(g=>g.hs),day=coveredDailyChange(allMatched),sumGroups=k=>{const valid=matches.map(g=>g[k].value).filter(v=>v!=null);return {value:valid.length?valid.reduce((a,b)=>a+b,0):null,partial:matches.some(g=>g[k].partial)}},v=sumGroups("value"),p=sumGroups("pnl"),b=sumGroups("basis"),w=equity>0&&v.value!=null?100*v.value/equity:null;
  const shares=matches.length===1?partial(matches[0].shares,num):"";
  const receivedTotal=matches.map(g=>g.received.value).filter(v=>v!=null);const footCells={divReceived:receivedTotal.length?fmt(receivedTotal.reduce((a,b)=>a+b,0))+(hidden?"":" *"):"—",ticker:"TOTAL",account:"",shares,value:partial(v),weight:fmt(w,pct),basis:partial(b),pnl:partial(p,signed),change:fmt(day.base>0?100*day.change/day.base:null,signedPct),positionDay:fmt(day.count?day.change:null,signed)};
- const footer=matches.length&&holdingLayout()!=="list"?'<tfoot><tr>'+defs.map(([k])=>tdv(footCells[k]||"",holdingNumericColumns.has(k)?"num":"")).join("")+'</tr></tfoot>':"";
+ const economicSelected=defs.some(([k])=>k==="economicAll"),economicTotal=economicSelected?economicHistoryTotal(matches.map(g=>g.performance),hidden):null;
+ if(economicSelected)footCells.economicAll=economicTotal.html;
+ const footer=matches.length?(holdingLayout()==="list"?(economicSelected?economicOnlyFooter(defs,economicTotal):""):'<tfoot><tr>'+defs.map(([k])=>tdv(footCells[k]||"",holdingNumericColumns.has(k)?"num":"")).join("")+'</tr></tfoot>'):"";
  host.innerHTML='<p class="muted" style="font-size:11px;margin:6px 0">Combined across all brokerages and accounts in the selected owner scope. Weight includes cash. * Partial or unverified history.</p>'+holdingDividendNote()+performanceNote()+(matches.length?'<div class="'+(holdingLayout()==="list"?"holding-list ":"")+'tablewrap"><table class="holdings-metrics-table"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody>'+footer+'</table></div>':'<div class="empty">No matching combined holdings.</div>');
  ribbon.replaceChildren();ribbon.hidden=!matches.length;
  if(matches.length){const caption=document.createElement("span");caption.className="summary-caption";caption.textContent="COMBINED TOTALS · "+matches.length+" securities · "+allMatched.length+" positions";ribbon.append(caption);for(const [name,value] of [["Market value",partial(v)],["Portfolio weight",fmt(w,pct)+(v.partial&&w!=null&&!hidden?" *":"")],["Unrealized P&L",partial(p,signed)]]){const el=document.createElement("span");el.className="summary-item";const l=document.createElement("span");l.className="summary-label";l.textContent=name;const strong=document.createElement("strong");strong.textContent=value;el.append(l,strong);ribbon.append(el)}}
@@ -825,7 +839,7 @@ function renderDashboardHoldings(){
  $("dashboardHoldingsOptions").setAttribute("aria-pressed",String(dashboardOptionsOnly));
  if(dashboardCombined){renderCombinedHoldings();return}
  const selected=$("dashboardAccountFilter").value,eligible=new Set(accounts().filter(a=>(!dashboardBroker||dashboardBrokerKey(a)===dashboardBroker)&&(!selected||a.id===selected)).map(a=>a.id));
- host.innerHTML=renderHoldingTable(holdings().filter(h=>eligible.has(h.accountId)&&(!dashboardOptionsOnly||optionHolding(h))));
+ const holdingContext={};host.innerHTML=renderHoldingTable(holdings().filter(h=>eligible.has(h.accountId)&&(!dashboardOptionsOnly||optionHolding(h))),holdingContext);
  const query=($("dashboardHoldingsSearch")?.value||"").trim().toLowerCase();
  const rows=[...host.querySelectorAll("tbody tr")],terms=dashboardTickerTerms(query),multi=/[,;]/.test(query),byId=new Map(holdings().map(h=>[h.id,h]));
  const matches=rows.filter(r=>{const h=byId.get(r.dataset.holdingId);return multi?(!terms.length||dashboardTickerMatch(h,terms)):dashboardTickerMatch(h,terms)||r.textContent.toLowerCase().includes(query);});
@@ -868,17 +882,21 @@ function renderDashboardHoldings(){
    }
   }
  }
- const tableEl=host.querySelector("table");if(tableEl&&matches.length&&holdingLayout()!=="list"){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=key==="shares"?(shareTotal?display(key):""):["change","positionDay","value","pnl","divReceived"].includes(key)?display(key):content[key]||"";if(key==="shares"&&shareTotal)tdEl.title="Total recorded shares across all matching positions.";tdEl.className=(holdingNumericColumns.has(key)?"num ":"")+tone(key);if(key==="change"||key==="positionDay")tdEl.title=dayTitle;tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
+ const economicSelected=columns.some(([k])=>k==="economicAll"),economicTotal=economicSelected?economicHistoryTotal(matchedHoldings.map(h=>holdingContext.performance?.get(h.id)),hidden):null;
+ const tableEl=host.querySelector("table");if(tableEl&&matches.length&&holdingLayout()==="list"&&economicSelected)tableEl.insertAdjacentHTML("beforeend",economicOnlyFooter(columns,economicTotal));
+ if(tableEl&&matches.length&&holdingLayout()!=="list"){const foot=document.createElement("tfoot");const tr=document.createElement("tr");for(const [key] of columns){const tdEl=document.createElement("td");tdEl.textContent=key==="economicAll"?economicTotal.text:key==="shares"?(shareTotal?display(key):""):["change","positionDay","value","pnl","divReceived"].includes(key)?display(key):content[key]||"";if(key==="shares"&&shareTotal)tdEl.title="Total recorded shares across all matching positions.";tdEl.className=(holdingNumericColumns.has(key)?"num ":"")+tone(key);if(key==="change"||key==="positionDay")tdEl.title=dayTitle;if(key==="economicAll"){tdEl.title=economicTotal.title;tdEl.classList.add(...(economicTotal.tone?[economicTotal.tone]:[]));}tr.append(tdEl)}foot.append(tr);tableEl.append(foot)}
  if(counter)counter.textContent=matches.length+" matching holdings"+(!dashboardHoldingsExpanded&&matches.length>12?" · showing first 12":"");
  if(more){more.classList.toggle("hidden",matches.length<=12);more.textContent=dashboardHoldingsExpanded?"Show fewer":"Show all "+matches.length}
 }
 
 const holdingNumericColumns=new Set([...performanceKeys,"pnlPct","divReceived","basisPerShare","yieldCost","weight","listQuote","listValue","range52","shares","last","broker","previous","change","positionDay","value","basis","pnl","volume","open","high","low","annualDiv","divYield"]);
-function renderHoldingTable(rows){
+function renderHoldingTable(rows,context=null){
  const visibleHoldingColumns=new Set(holdingColumns());
  const displayDefs=holdingDisplayDefs(),visibleHoldingsHeaders=displayDefs.map(([,title])=>title);const received=window.marketDashboardIncome?.securityTotals(rows,holdingProfiles().period)||new Map(),denominator=visibleHoldingColumns.has("weight")?marketEstimate(accounts()).estimated:null;
  const income=(visibleHoldingColumns.has("annualDiv")||visibleHoldingColumns.has("divYield")||visibleHoldingColumns.has("yieldCost"))?window.marketIncomeProjection?.holdingTotals(rows)||new Map():new Map();
  const performance=performanceEnabled()?window.marketPerformance?.positionResults(rows)||new Map():new Map();
+ if(context)context.performance=performance;
+ const economicFooter=!context&&rows.length&&visibleHoldingColumns.has("economicAll")?economicOnlyFooter(displayDefs,economicHistoryTotal(rows.map(h=>performance.get(h.id)),!!state.dashboardPrivacyHidden)):"";
  const markup=holdingsTable(visibleHoldingsHeaders,sortedHoldings(rows,income,received,performance).map(h=>{
   const q=usableMarketQuote(h),price=effectivePrice(h),prior=Number(holdingPrior(h)),v=estimatedValue(h),p=estimatedProfit(h);
   const eligible=h.kind!=="money"&&!!holdingQuoteKey(h)&&/^[A-Z][A-Z0-9.-]{0,14}$/.test(holdingQuoteKey(h));
@@ -909,7 +927,7 @@ function renderHoldingTable(rows){
   Object.assign(cell,holdingPerformanceCells(h,received.get(h.id),divValue,denominator));for(const k of performanceKeys)if(visibleHoldingColumns.has(k))cell[k]=window.marketPerformance?.markup(performance.get(h.id),k)||"—";
   if(holdingLayout()==="list"){cell.listIdentity=listIdentity(cell.ticker,h.description||h.name||"",cell.account);cell.listQuote=listQuote(cell.shares,currencyMoney(price,h.currency||"USD"),cell.change);cell.listValue=listValue(cell.value,cell.positionDay+(prior>0&&price!=null?' <small>('+pct((price-prior)/prior*100)+')</small>':""),cell.pnl,cell.pnlPct)}
   return '<tr data-holding-id="'+esc(h.id)+'">'+displayDefs.map(([key])=>td(state.dashboardPrivacyHidden&&holdingNumericColumns.has(key)?"****":cell[key],holdingNumericColumns.has(key)?"num":"")).join("")+'</tr>';
- }));return holdingDividendNote()+performanceNote()+(holdingLayout()==="list"?'<div class="holding-list">'+markup+'</div>':markup);
+ }),economicFooter);return holdingDividendNote()+performanceNote()+(holdingLayout()==="list"?'<div class="holding-list">'+markup+'</div>':markup);
 }
 function coveredDailyChange(rows){
  const eligible=rows.filter(h=>h.kind!=="money"&&(Number(h.quantity)>0||optionHolding(h)));
