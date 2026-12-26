@@ -45,7 +45,7 @@
  const pending=()=>state.configSyncPending??={};
  const bases=()=>state.configSyncBases??={};
  const connected=()=>window.MarketSharePoint?.isConnected();
- function message(s){status.textContent=spStatus.textContent=s;drawConflicts();supplementalMessage();}
+ function message(s){status.textContent=spStatus.textContent=s;drawConflicts();supplementalMessage();window.marketHoldingConflictRender?.();}
  function describe(){const n=Object.keys(pending()).length;return n?"Configuration: "+n+" local change(s) not synchronized"+(conflicts.size?" · "+conflicts.size+" conflict(s); review the choices in SharePoint tab.":"."):"Account configuration synced to SharePoint.";}
  function conflictName(k,p,r){if(k===supplementalKey)return "Supplemental holdings";if(k===watchKey)return "Watchlists";if(k===holdingsKey)return "Holdings views";if(k===focusKey)return "Fab 6 selections";if(p?.type==="Owner")return "Owner: "+(r?.data.name||p.data.name);if(p?.type==="Account")return "Account: "+(r?.data.nickname||p.data.nickname);return "Configuration";}
  function summary(k,d){if(!d)return "No saved record";if(k===supplementalKey)return d.records.map(r=>r.symbol+" ("+r.quantity+" shares)").join(", ")||"No supplemental holdings";if(k===holdingsKey)return d.layout+" · "+d.table.views.length+" table / "+d.list.views.length+" list views";if(k===watchKey)return d.groups.length+" groups, "+new Set(d.groups.flatMap(g=>g.symbols)).size+" securities";if(k===focusKey)return d.keys.length+" selected accounts, sort: "+d.sort;if("nickname" in d)return d.nickname+" · "+d.accountType+" · "+(state.owners.find(o=>o.id===d.ownerId)?.name||"owner not yet loaded");if("name" in d)return d.name+(d.primary?" · primary":" · secondary");return "Saved configuration";}
@@ -152,7 +152,21 @@
  if(watchCloud)watchCloud.onclick=()=>{const r=remote.get(watchKey);if(!r||!conflicts.has(watchKey)||!confirm("Discard this device's conflicting watchlist and use the SharePoint version?"))return;delete pending()[watchKey];conflicts.delete(watchKey);applyWatch(r.data);bases()[watchKey]=r.etag;void save().then(sync).catch(e=>watchMessage(e.message));};
  window.addEventListener("focus",()=>{if(localReady&&connected()&&!syncFlight&&!conflicts.size&&!focusTimer&&Date.now()-lastSyncFinished>30000)void sync();});
  window.addEventListener("market-portfolio-restored",()=>{if(localReady&&connected())void sync();});
- window.marketConfigSync={markHoldings,holdingsConflict:()=>conflicts.has(holdingsKey),syncHoldings:sync,focusAccountKey:accountKey,markSupplemental,supplementalStatus,supplementalConflict:()=>conflicts.has(supplementalKey),syncSupplemental:sync,markFocus,focusConflict:()=>conflicts.has(focusKey),focusStatus:()=>conflicts.has(focusKey)?"Focus account conflict":pending()[focusKey]?"Focus selections saved locally · sync pending":connected()&&remote.has(focusKey)?"Focus selections synced to SharePoint":"Focus selections synchronize when connected",resolveFocus(useCloud){if(!conflicts.has(focusKey))return;const r=remote.get(focusKey);if(useCloud){if(!r)return;delete pending()[focusKey];conflicts.delete(focusKey);applyFocus(r.data);bases()[focusKey]=r.etag;}else mark(focusKey,"Preference",focusData());return save().then(sync);},syncFocus:sync,localReady(){localReady=true;if(connected())void sync();else{message("Configuration: connect to Microsoft to synchronize account labels and owners.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");}},beforeSave:apply,markAccount,markOwner,markWatchlist,edited,syncWatchlist:sync,watchlistConflict:()=>conflicts.has(watchKey)};
+ async function resolveHoldings(useCloud){
+ if(!connected())throw Error("Connect to Microsoft first.");
+ const p=pending()[holdingsKey],r=remote.get(holdingsKey);
+ if(!conflicts.has(holdingsKey)||!p)throw Error("No outstanding holdings view conflict.");
+ if(useCloud&&!r)throw Error("No SharePoint version exists.");
+ if(syncFlight)await syncFlight;
+ const latest=remote.get(holdingsKey),local=pending()[holdingsKey];
+ if(!conflicts.has(holdingsKey)||local!==p||latest?.etag!==r?.etag)throw Error("The configuration changed. Review the latest versions and try again.");
+ if(useCloud){delete pending()[holdingsKey];conflicts.delete(holdingsKey);bases()[holdingsKey]=latest.etag;apply();}
+ else if(!mark(holdingsKey,local.type,local.data))throw Error("Could not queue this device's version.");
+ await save();await sync();window.marketHoldingConflictRender?.();
+ return !conflicts.has(holdingsKey)&&!pending()[holdingsKey];
+}
+function holdingsConflictInfo(){const p=pending()[holdingsKey],r=remote.get(holdingsKey);return {conflict:conflicts.has(holdingsKey),pending:!!p,cloud:!!r,localSummary:summary(holdingsKey,p?.data),cloudSummary:summary(holdingsKey,r?.data)};}
+window.marketConfigSync={resolveHoldings,holdingsConflictInfo,markHoldings,holdingsConflict:()=>conflicts.has(holdingsKey),syncHoldings:sync,focusAccountKey:accountKey,markSupplemental,supplementalStatus,supplementalConflict:()=>conflicts.has(supplementalKey),syncSupplemental:sync,markFocus,focusConflict:()=>conflicts.has(focusKey),focusStatus:()=>conflicts.has(focusKey)?"Focus account conflict":pending()[focusKey]?"Focus selections saved locally · sync pending":connected()&&remote.has(focusKey)?"Focus selections synced to SharePoint":"Focus selections synchronize when connected",resolveFocus(useCloud){if(!conflicts.has(focusKey))return;const r=remote.get(focusKey);if(useCloud){if(!r)return;delete pending()[focusKey];conflicts.delete(focusKey);applyFocus(r.data);bases()[focusKey]=r.etag;}else mark(focusKey,"Preference",focusData());return save().then(sync);},syncFocus:sync,localReady(){localReady=true;if(connected())void sync();else{message("Configuration: connect to Microsoft to synchronize account labels and owners.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");}},beforeSave:apply,markAccount,markOwner,markWatchlist,edited,syncWatchlist:sync,watchlistConflict:()=>conflicts.has(watchKey)};
 })(function accountKey(a){
  const p=a.connected;if(!p)return null;
  const broker=String(p.brokerKey||a.broker||"").toLowerCase().replace(/[^a-z0-9]/g,"");
