@@ -254,6 +254,23 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 .monthly-checkpoint{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding:14px 18px;border-radius:12px;border:1px solid #decba7;background:#fff9ed;color:#48371c}.monthly-checkpoint .checkpoint-main{flex:1;min-width:220px}.monthly-checkpoint small{display:block;color:#786444}.monthly-checkpoint .btn{white-space:nowrap}
 .holdings-sort:hover{text-decoration:underline;}
 .holdings-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:3px;}
+
+/* Compact single-metric headings. Keep table auto-layout so the widest actual
+   amount (including review controls and currency) determines minimum cell width. */
+.holdings-metrics-table{table-layout:auto}
+.holdings-metrics-table th.holding-single-head{white-space:normal;vertical-align:middle}
+.holdings-metrics-table th.holding-single-head .holding-header-label{max-width:98px;gap:2px;white-space:normal;align-items:center}
+.holdings-metrics-table th.holding-single-head .holdings-sort,
+.holdings-metrics-table th.holding-single-head .holding-header-text{white-space:normal;text-wrap:balance;min-width:0;max-width:78px;line-height:1.25;padding:0;overflow-wrap:normal;word-break:normal}
+.holdings-metrics-table th.holding-single-head .holding-metric-help{flex-shrink:0;padding:2px}
+.holdings-metrics-table td.num{white-space:nowrap;font-variant-numeric:tabular-nums}
+.holdings-metrics-table th,.holdings-metrics-table td,
+#dashboard .dashboard-holdings-table .holdings-metrics-table th,
+#dashboard .dashboard-holdings-table .holdings-metrics-table td{padding-left:5px;padding-right:5px}
+@media(max-width:650px){
+ .holdings-metrics-table th.holding-single-head .holding-header-label{max-width:88px}
+ .holdings-metrics-table th.holding-single-head .holdings-sort,.holdings-metrics-table th.holding-single-head .holding-header-text{max-width:70px}
+}
 </style>
 <script>
 "use strict";
@@ -311,6 +328,7 @@ const holdingMetricDefinitions={
 };
 function holdingMetricTitle(key){return ' title="'+esc(holdingMetricDefinitions[key]||"")+'"';}
 function holdingMetricHelp(key,name){return '<button type="button" class="holding-metric-help" data-holding-metric="'+esc(key)+'" aria-label="Definition: '+esc(name)+'"'+holdingMetricTitle(key)+'>ⓘ</button>';}
+function holdingCompactHeader(key){return !["account","ticker","listIdentity","listQuote","listValue"].includes(key);}
 function holdingHeaderText(key,name){return key==="positionDay"?"Position Day<br>Change (USD)":key==="listQuote"?"Qty<br>Price<br>Chg":key==="listValue"?"Market value<br>Day change<br>P&amp;L":esc(name);}
 document.addEventListener("click",e=>{
  const button=e.target.closest("[data-holding-metric]");if(!button)return;
@@ -393,10 +411,10 @@ function holdingsTable(headers,rows){
   const key=defs.get(name),sortKey=holdingsSortColumns[name],active=sortKey&&holdingsSort.key===sortKey;
   const direction=holdingsSort.direction,indicator=active?(direction==="asc"?" ▲":" ▼"):" ⇅";
   const label=holdingHeaderText(key,name);
-  const content=sortKey?'<button type="button" class="holdings-sort" data-holdings-sort="'+esc(sortKey)+'" aria-label="Sort by '+esc(name)+'"'+holdingMetricTitle(key)+'>'+label+indicator+'</button>':label;
-  return '<th'+(holdingNumericColumns.has(key)?' class="num"':'')+(active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'')+holdingMetricTitle(key)+'><span class="holding-header-label">'+content+holdingMetricHelp(key,name)+'</span></th>';
+  const content=sortKey?'<button type="button" class="holdings-sort" data-holdings-sort="'+esc(sortKey)+'" aria-label="Sort by '+esc(name)+'"'+holdingMetricTitle(key)+'>'+label+indicator+'</button>':'<span class="holding-header-text">'+label+'</span>';
+  return '<th class="'+(holdingNumericColumns.has(key)?"num ":"")+(holdingCompactHeader(key)?"holding-single-head":"")+'"'+(active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'')+holdingMetricTitle(key)+'><span class="holding-header-label">'+content+holdingMetricHelp(key,name)+'</span></th>';
  }).join("");
- return '<div class="tablewrap"><table><thead><tr>'+head+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div>';
+ return '<div class="tablewrap"><table class="holdings-metrics-table"><thead><tr>'+head+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div>';
 }
 function toast(s){$("toast").textContent=s;$("toast").style.display="block";setTimeout(()=>$("toast").style.display="none",2600)}
 function indexedDBOpen(){return new Promise((res,rej)=>{const request=indexedDB.open("MarketPortfolioV1",1);request.onupgradeneeded=()=>request.result.createObjectStore("store");request.onsuccess=()=>res(request.result);request.onerror=()=>rej(request.error)})}
@@ -775,8 +793,8 @@ function renderCombinedHoldings(){
  const sortable=new Set([...performanceKeys,"ticker","listIdentity","shares","listQuote","value","listValue","weight","pnl","pnlPct","basis","positionDay","change","account","last","previous","divReceived","annualDiv","divYield","yieldCost","basisPerShare","volume"]);
  const head=defs.map(([key,name])=>{
   const active=sortable.has(key)&&combinedSort.key===key,direction=combinedSort.direction,label=holdingHeaderText(key,name);
-  const content=sortable.has(key)?'<button type="button" class="holdings-sort" data-combined-sort="'+esc(key)+'" aria-label="Sort by '+esc(name)+'"'+holdingMetricTitle(key)+'>'+label+(active?(direction==="asc"?" ▲":" ▼"):" ⇅")+'</button>':label;
-  return '<th'+(holdingNumericColumns.has(key)?' class="num"':'')+(active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'')+holdingMetricTitle(key)+'><span class="holding-header-label">'+content+holdingMetricHelp(key,name)+'</span></th>';
+  const content=sortable.has(key)?'<button type="button" class="holdings-sort" data-combined-sort="'+esc(key)+'" aria-label="Sort by '+esc(name)+'"'+holdingMetricTitle(key)+'>'+label+(active?(direction==="asc"?" ▲":" ▼"):" ⇅")+'</button>':'<span class="holding-header-text">'+label+'</span>';
+  return '<th class="'+(holdingNumericColumns.has(key)?"num ":"")+(holdingCompactHeader(key)?"holding-single-head":"")+'"'+(active?' aria-sort="'+(direction==="asc"?"ascending":"descending")+'"':'')+holdingMetricTitle(key)+'><span class="holding-header-label">'+content+holdingMetricHelp(key,name)+'</span></th>';
  }).join("");
  const cap=dashboardHoldingsExpanded?matches.length:12;
  const body=matches.slice(0,cap).map(g=>{
@@ -790,7 +808,7 @@ function renderCombinedHoldings(){
  const shares=matches.length===1?partial(matches[0].shares,num):"";
  const receivedTotal=matches.map(g=>g.received.value).filter(v=>v!=null);const footCells={divReceived:receivedTotal.length?fmt(receivedTotal.reduce((a,b)=>a+b,0))+(hidden?"":" *"):"—",ticker:"TOTAL",account:"",shares,value:partial(v),weight:fmt(w,pct),basis:partial(b),pnl:partial(p,signed),change:fmt(day.base>0?100*day.change/day.base:null,signedPct),positionDay:fmt(day.count?day.change:null,signed)};
  const footer=matches.length&&holdingLayout()!=="list"?'<tfoot><tr>'+defs.map(([k])=>tdv(footCells[k]||"",holdingNumericColumns.has(k)?"num":"")).join("")+'</tr></tfoot>':"";
- host.innerHTML='<p class="muted" style="font-size:11px;margin:6px 0">Combined across all brokerages and accounts in the selected owner scope. Weight includes cash. * Partial or unverified history.</p>'+holdingDividendNote()+performanceNote()+(matches.length?'<div class="'+(holdingLayout()==="list"?"holding-list ":"")+'tablewrap"><table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody>'+footer+'</table></div>':'<div class="empty">No matching combined holdings.</div>');
+ host.innerHTML='<p class="muted" style="font-size:11px;margin:6px 0">Combined across all brokerages and accounts in the selected owner scope. Weight includes cash. * Partial or unverified history.</p>'+holdingDividendNote()+performanceNote()+(matches.length?'<div class="'+(holdingLayout()==="list"?"holding-list ":"")+'tablewrap"><table class="holdings-metrics-table"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody>'+footer+'</table></div>':'<div class="empty">No matching combined holdings.</div>');
  ribbon.replaceChildren();ribbon.hidden=!matches.length;
  if(matches.length){const caption=document.createElement("span");caption.className="summary-caption";caption.textContent="COMBINED TOTALS · "+matches.length+" securities · "+allMatched.length+" positions";ribbon.append(caption);for(const [name,value] of [["Market value",partial(v)],["Portfolio weight",fmt(w,pct)+(v.partial&&w!=null&&!hidden?" *":"")],["Unrealized P&L",partial(p,signed)]]){const el=document.createElement("span");el.className="summary-item";const l=document.createElement("span");l.className="summary-label";l.textContent=name;const strong=document.createElement("strong");strong.textContent=value;el.append(l,strong);ribbon.append(el)}}
  counter.textContent=matches.length+" matching securities across "+allMatched.length+" positions"+(matches.length>cap?" · showing first "+cap:"");
