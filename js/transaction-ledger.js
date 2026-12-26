@@ -91,7 +91,7 @@ async function run(action,provided=null,statusSink=report){if(running)return;run
  if(action==="schema"){report(info+"\n\n"+(cfg.issues.length?cfg.issues.join("\n"):"Core schema verified. Save also validates required fields and choice values against retrieved records."));return;}
  if(cfg.issues.length){statusSink(info+"\n\nBLOCKED:\n"+cfg.issues.join("\n"));return null;}
  const direct=[],seen=new Map();for(const r of snap.rows){const x=await encode(r,cfg);if(seen.has(x.k)){const prev=seen.get(x.k).p;if(x.p.duplicateStatus!=="same_provider_id"||x.p.review||stable(x.p.raw)!==stable(prev.raw))throw Error("Repeated provider ID with differing data/status. Resolve before saving.");continue;}seen.set(x.k,x);direct.push(x);}
- const scope=p=>snap.brokers.includes(p.broker)&&p.date>=snap.start&&p.date<=snap.end;
+ const scope=p=>snap.brokers.includes(p.broker)&&p.date>=snap.start&&p.date<=snap.end&&!(p.broker==="schwab"&&snap.includeTrades===false&&["TRADE","RECEIVE_AND_DELIVER","JOURNAL"].includes(p.type));
  async function read(){const out=[],keys=new Set();for(const item of await api.read(snap.start,snap.end)){const x=decode(item,cfg);if(!x.k||keys.has(x.k)||await ledgerKey(x.p)!==x.k)throw Error("Invalid or duplicate stored transaction key.");keys.add(x.k);out.push(x);}return out;}
  let remote=await read(),scoped=remote.filter(x=>scope(x.p)),result=compare(direct,scoped);
  const label=snap.start+" to "+snap.end+" · "+snap.brokers.map(b=>brokerLabels[b]).join(", ")+" · all accounts";
