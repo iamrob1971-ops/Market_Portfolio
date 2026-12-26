@@ -53,7 +53,8 @@ function basisProxy(holding,rows){
   if(!r.includeInReporting)continue;
   const a=n(r.amount);if(r.currency!=="USD"||a===null||a<0||/return of capital|non.?dividend distribution|capital gain distribution/i.test(r.description||""))return null;dividends+=a;count++;
  }
- return {basis,shares,dividends,count,net:basis-dividends,effective:(basis-dividends)/shares,reason:"Approximate dividend-adjusted broker basis: (current broker basis − all recorded account/security dividends) ÷ current shares. Distributions may relate to previously sold shares; history may be incomplete. Not reconstructed cycle cost or tax basis."};
+ const value=n(holding.value),net=basis-dividends,profit=value===null?null:value-net;
+ return {basis,shares,dividends,count,value,net,effective:net/shares,profit,returnPct:profit!==null&&basis>0?100*profit/basis:null,reason:"Approximation using current broker basis and all recorded account/security distributions. Effective cost = (basis − distributions) ÷ shares; economic P&L = current value − basis + distributions; return % = economic P&L ÷ current broker basis. Excludes realized gains/losses; distributions may relate to previously sold shares; history may be incomplete. Not a reconstructed cycle/history return or tax basis."};
 }
 function autoOpening(rows,holding,reviews){
  const transfers=rows.filter(r=>isTransfer(r)&&r.includeInReporting&&!r.review&&(!reviews[r.key]||reviews[r.key].mode==="reset"||reviews[r.key].fingerprint!==fingerprint(r)));
@@ -144,14 +145,14 @@ function reviewDialog(result){
  const groups=result.children||[result],reviews=reviewMap(),fmt=x=>x==null?"—":money(x);
  dialog.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 style="margin:0">Review performance activity</h2><button type="button" class="btn secondary" data-review-close>Close ×</button></div><p class="muted">Original brokerage transactions are not changed. Verified review decisions are stored separately and synchronized with account configuration. A transfer is not a sale or a new cash purchase.</p><p id="performance-review-status" role="status">'+esc(window.marketConfigSync?.performanceReviewStatus?.()||"Local only")+'</p>';
  const close=dialog.querySelector("[data-review-close]");close.onclick=()=>dialog.close();
- const sections=document.createElement("div");dialog.append(sections);
+ const sections=document.createElement("div");dialog.append(sections);if(result.children&&result.proxy){const summary=document.createElement("p");summary.textContent="Combined estimate: "+fmt(result.proxy.profit)+" economic P&L · "+(result.proxy.returnPct==null?"—":pct(result.proxy.returnPct))+" return · "+fmt(result.proxy.effective)+" effective cost/share · "+fmt(result.proxy.dividends)+" recorded distributions. Excludes realized gains/losses.";sections.append(summary);}
  const node=(parent,tag,text)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el};
  for(const g of groups){
   const section=document.createElement("section");section.style.cssText="border-top:1px solid #607086;padding:12px 0";sections.append(section);
   node(section,"h3",(g.reviewScope?.symbol||"Security")+" · "+(g.reviewScope?.account||"Account"));
   node(section,"p",g.reason||"No reconciled activity");
   if(g.holding)node(section,"p","Current quantity: "+g.holding.quantity+" · Broker basis: "+fmt(g.holding.basis)+" · Market value: "+fmt(g.holding.value));
-  if(g.proxy)node(section,"p","Recorded distributions: "+fmt(g.proxy.dividends)+" · Approx. dividend-adjusted cost/share: "+fmt(g.proxy.effective)+" (not reconstructed ownership-cycle cost)");
+  if(g.proxy)node(section,"p","Recorded distributions: "+fmt(g.proxy.dividends)+" · Approx. dividend-adjusted cost/share: "+fmt(g.proxy.effective)+" · Approx. economic P&L: "+fmt(g.proxy.profit)+" · Approx. return: "+(g.proxy.returnPct==null?"—":pct(g.proxy.returnPct))+" (excludes realized gains/losses; not reconstructed ownership-cycle performance)");
   const rows=g.reviewRows||[],transfer=rows.filter(isTransfer);
   for(const r of transfer){
    const detail=document.createElement("div");detail.style.cssText="padding:12px;border:1px solid #607086;border-radius:7px;margin:8px 0";section.append(detail);
@@ -178,18 +179,23 @@ function reviewDialog(result){
 }
 document.addEventListener("click",e=>{const b=e.target.closest("[data-performance-review]");if(!b)return;const result=registry.get(b.dataset.performanceReview);if(result){e.preventDefault();e.stopPropagation();reviewDialog(result);}},true);
 const fields=["realizedYtd","realizedAll","economicCycle","economicCyclePct","economicAll","economicAllPct","effectiveCost","capitalRecovered"];
-function get(result,key){if(!result?.ok)return key==="effectiveCost"?result?.proxy?.effective??null:null;return {realizedYtd:result.realizedYtd,realizedAll:result.realizedAll,economicCycle:result.cycle.profit,economicCyclePct:result.cycle.returnPct,economicAll:result.all.profit,economicAllPct:result.all.returnPct,effectiveCost:result.cycle.effective,capitalRecovered:result.cycle.recoveredPct}[key]??null}
+const proxyFields={effectiveCost:"effective",economicCycle:"profit",economicAll:"profit",economicCyclePct:"returnPct",economicAllPct:"returnPct"};
+function get(result,key){if(!result?.ok)return result?.proxy?.[proxyFields[key]]??null;return {realizedYtd:result.realizedYtd,realizedAll:result.realizedAll,economicCycle:result.cycle.profit,economicCyclePct:result.cycle.returnPct,economicAll:result.all.profit,economicAllPct:result.all.returnPct,effectiveCost:result.cycle.effective,capitalRecovered:result.cycle.recoveredPct}[key]??null}
 function combined(results){
  const rs=results.filter(x=>!x?.duplicate);if(!rs.length||rs.some(x=>!x?.ok)){
  const proxies=rs.map(r=>r?.holding?basisProxy(r.holding,r.reviewRows||[]):null);
- const proxy=proxies.length&&proxies.every(Boolean)?{effective:proxies.reduce((s,r)=>s+r.net,0)/proxies.reduce((s,r)=>s+r.shares,0),reason:"Combined approximate dividend-adjusted broker basis across accounts; not reconstructed cycle cost. Recorded history may be incomplete."}:null;
+ let proxy=null;
+ if(proxies.length&&proxies.every(Boolean)){
+  const sum=k=>proxies.reduce((s,r)=>s+r[k],0),basis=sum("basis"),net=sum("net"),shares=sum("shares"),dividends=sum("dividends"),value=proxies.every(r=>r.value!==null)?sum("value"):null,profit=value===null?null:value-net;
+  proxy={basis,net,shares,dividends,value,profit,effective:net/shares,returnPct:profit!==null&&basis>0?100*profit/basis:null,reason:"Combined approximation across all included accounts, using the same basis/distribution method for every account. Economic P&L = current value − current broker basis + all recorded account/security distributions; return % = economic P&L ÷ current broker basis; effective cost = (basis − distributions) ÷ shares. Excludes realized gains/losses; distributions may relate to previously sold shares; recorded history may be incomplete. Not a reconstructed cycle/history return."};
+ }
  return {ok:false,proxy,children:rs,reason:"One or more accounts lack reconciled history: "+(rs.find(x=>!x?.ok)?.reason||"No history")};
  }
  const sum=fn=>rs.reduce((s,r)=>s+fn(r),0),shares=sum(r=>r.shares),merge=k=>{const capital=sum(r=>r[k].capital),profit=sum(r=>r[k].profit),net=sum(r=>r[k].net),recovered=sum(r=>r[k].recovered);return {capital,profit,net,recovered,returnPct:capital>0?100*profit/capital:null,effective:shares>0?net/shares:null,recoveredPct:capital>0?100*recovered/capital:null}};
  return {ok:true,children:rs,shares,realizedYtd:sum(r=>r.realizedYtd),realizedAll:sum(r=>r.realizedAll),cycle:merge("cycle"),all:merge("all"),reason:"Combined reconciled account/security estimates; current cycles may start on different dates."+(rs.some(r=>r.opening)?" Transfer opening basis included; earlier ownership history excluded.":"")};
 }
 function markup(result,key){
- const v=get(result,key),approx=key==="effectiveCost"&&!result?.ok&&result?.proxy,tip=esc(approx?result.proxy.reason:result?.reason||"Load recorded trade history first."),reviewId=result&&(result.reviewRows||result.children)?registerReview(result):null;
+ const v=get(result,key),approx=!result?.ok&&!!proxyFields[key]&&v!==null,tip=esc(approx?result.proxy.reason:result?.reason||"Load recorded trade history first."),reviewId=result&&(result.reviewRows||result.children)?registerReview(result):null;
  const reviewAttr=reviewId?' data-performance-review="'+reviewId+'"':"";
  if(v===null)return '<button type="button" class="btn secondary" data-performance-reason="'+tip+'"'+reviewAttr+' title="'+tip+'" style="padding:0 4px;border:none;background:transparent">—</button>';
  const percent=["economicCyclePct","economicAllPct","capitalRecovered"].includes(key),color=key==="effectiveCost"||key==="capitalRecovered"?"":v>=0?"positive":"negative";
