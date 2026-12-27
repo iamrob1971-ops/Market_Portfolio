@@ -8,13 +8,13 @@
  for(const a of inventory){const b=canon(a.broker);for(const id of [a.id,a.connected?.providerAccountId,a.connected?.providerKey,String(a.id).replace(/^snaptrade:/,"")].filter(Boolean))add(exact,b+"|"+id,a.id);
  if(b==="schwab"&&a.connected?.provider==="schwab"){const m=last4(a.connected.maskedAccountNumber||a.connected.providerKey);if(m)add(masked,b+"|"+m,a.id);}}
  for(const r of rows){const b=canon(r.broker);if(b==="schwab"){const m=last4(r.accountLabel);if(m)add(historyMasks,b+"|"+m,r.accountId);}}
- let value=0,partial=false,matched=0;
- for(const r of rows){const b=canon(r.broker);if((r.category!=="DIVIDEND"&&!window.marketTransactionPreview?.securityDistributionKind(r))||!brokers.has(b))continue;
+ let value=0,partial=false,matched=0,unattributed=0,unattributedCount=0;
+ for(const original of rows){const r=window.marketTransactionPreview?.reportingRow(original)||original,b=canon(r.broker);if((r.category!=="DIVIDEND"&&!window.marketTransactionPreview?.securityDistributionKind(r))||!brokers.has(b))continue;
  let ids=exact.get(b+"|"+r.accountId);
  if((!ids||ids.size!==1)&&b==="schwab"){const m=last4(r.accountLabel),k=b+"|"+m;if(m&&historyMasks.get(k)?.size===1&&masked.get(k)?.size===1)ids=masked.get(k);}
  if(!ids||ids.size!==1){partial=true;continue;}if(!selected.has([...ids][0]))continue;
- if(!r.includeInReporting){if(r.review)partial=true;continue;}const n=window.marketDividendHistory.usdValue(r);if(n==null){partial=true;continue;}value+=n;matched++;}
- return {value:matched||!partial?value:null,partial};
+ if(!r.includeInReporting){if(r.review)partial=true;continue;}const n=window.marketDividendHistory.usdValue(r);if(n==null){partial=true;continue;}value+=n;matched++;if(!r.symbol&&window.marketAttribution?.isDistribution(r)){unattributed+=n;unattributedCount++;partial=true;}}
+ return {value:matched||!partial?value:null,partial,unattributed,unattributedCount};
 }
 // Same account identity rules as the existing dashboard income totals. Scope by account + instrument, never ticker alone.
 function securityKey(h){const c=String(h.currency||"USD").toUpperCase(),t=String(h.symbol||"").trim().toUpperCase();return JSON.stringify([c==="NOK"?t.replace(/\.(OL|XOSE)$/,""):t,c]);}
