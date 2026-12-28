@@ -39,6 +39,19 @@ function trade(r){
  return {side,qty,cash:net,reinvest:side==="buy"&&reinvest};
 }
 
+// A payment and a reinvestment must be uniquely attributable in both directions.
+function reinvestmentPairs(trades,divs){
+ const eligible=trades.filter(t=>t.reinvest&&t.r.key);
+ const candidates=new Map(),reverse=new Map(),pairs=new Map();
+ for(const t of eligible){
+  const matches=divs.filter(x=>x.r.key&&x.distributionKind!=="roc"&&x.r.currency===t.r.currency&&x.r.accountId===t.r.accountId&&canon(x.r.broker)===canon(t.r.broker)&&sym(x.r.symbol)===sym(t.r.symbol)&&near(x.amount,t.cash,.05)&&Math.abs(Date.parse(x.r.date)-Date.parse(t.r.date))<=3*86400000);
+  candidates.set(t.r.key,matches);
+  for(const x of matches){if(!reverse.has(x.r.key))reverse.set(x.r.key,[]);reverse.get(x.r.key).push(t.r.key)}
+ }
+ for(const t of eligible){const m=candidates.get(t.r.key);if(m.length===1&&reverse.get(m[0].r.key).length===1)pairs.set(t.r.key,m[0].r.key)}
+ return pairs;
+}
+
 // Reviews are an overlay only. A changed source record invalidates its saved decision.
 const isTransfer=r=>["TRANSFER","INTERNAL_JOURNAL","JOURNAL","JOURNALED","ACAT","ACATS"].includes(String(r.category||r.type||"").toUpperCase());
 const fingerprint=r=>JSON.stringify([r.date,r.symbol,r.category,r.type,r.currency,r.amount,r.raw?.quantity??null,r.raw?.transferItems??null,r.description,r.includeInReporting,!!r.review]);
@@ -76,7 +89,7 @@ function evaluate(input,holding,year,reviews={}){
  const fail=reason=>({ok:false,reason});
  const rows=input.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.raw?.activityTime||a.raw?.date||"").localeCompare(String(b.raw?.activityTime||b.raw?.date||""))||String(a.key).localeCompare(String(b.key)));
  if(!rows.length)return fail("No recorded history for this account/security");
- const trades=[],divs=[],seen=new Set(),usedDivs=new Set();
+ const trades=[],divs=[],seen=new Set();
  for(const r of rows){
   if(!r.key)return fail("Missing transaction identity");if(seen.has(r.key))return fail("Duplicate transaction identity");seen.add(r.key);
   if(!r.includeInReporting){if(r.review)return fail("Transaction held for review");continue}
@@ -95,7 +108,7 @@ function evaluate(input,holding,year,reviews={}){
   const t=trade(r);if(t?.error)return fail(t.error);if(!t)return fail("Unsupported position activity: "+cat);trades.push({r,...t});
  }
  if(!trades.length)return fail("No recorded purchases or sales");
- for(const t of trades.filter(t=>t.reinvest)){const candidates=divs.filter(x=>!usedDivs.has(x.r.key)&&near(x.amount,t.cash,.05)&&Math.abs(Date.parse(x.r.date)-Date.parse(t.r.date))<=3*86400000);if(candidates.length!==1)return fail("Dividend reinvestment could not be matched uniquely to payment");usedDivs.add(candidates[0].r.key);}
+ const pairs=reinvestmentPairs(trades,divs);if(trades.some(t=>t.reinvest&&!pairs.has(t.r.key)))return fail("Dividend reinvestment could not be matched uniquely to payment");
  const days=new Map();for(const t of trades){if(!days.has(t.r.date))days.set(t.r.date,[]);days.get(t.r.date).push(t)}
  for(const ts of days.values())if(ts.some(t=>t.side==="buy")&&ts.some(t=>t.side==="sell")){const times=ts.map(t=>t.r.raw?.activityTime||t.r.raw?.date);if(times.some(x=>!x||!String(x).includes("T")||!Number.isFinite(Date.parse(x)))||new Set(times.map(x=>Date.parse(x))).size!==times.length)return fail("Same-day buys and sales lack exact execution ordering");}
  const eventTime=e=>{const t=Date.parse(e.r.raw?.activityTime||e.r.raw?.date||"");return Number.isFinite(t)?t:Date.parse(e.r.date)};
@@ -307,5 +320,5 @@ function markup(result,key){
  const percent=["economicCyclePct","economicAllPct","capitalRecovered"].includes(key),color=key==="effectiveCost"||key==="capitalRecovered"?"":v>=0?"positive":"negative";
  return '<span class="'+color+'" title="'+tip+'">'+(approx?'≈ ':'')+(percent?pct(v):money(v))+(metric?.partial?' (partial)':' *')+'</span>'+(reviewId&&(approx||result.opening||result.children?.some(r=>r.opening||r.closed))?'<button type="button" class="btn secondary"'+reviewAttr+' title="Review activity" aria-label="Review activity" style="padding:0 3px;border:none;background:transparent">ⓘ</button>':'');
 }
-window.marketPerformance={fields,evaluate,trade,positionResults,closedResults,combined,get,markup,validReviews,basisProxy,partialRealized,addPartial,autoOpening,clearReviewRegistry,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
+window.marketPerformance={fields,evaluate,trade,reinvestmentPairs,resolveAccounts,positionResults,closedResults,combined,get,markup,validReviews,basisProxy,partialRealized,addPartial,autoOpening,clearReviewRegistry,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
 })();
