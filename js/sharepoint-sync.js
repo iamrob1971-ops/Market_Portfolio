@@ -47,7 +47,7 @@ async function sync(direction){
    Object.assign(state,{aiThreads:ts,aiPrompts:ps,snapshots:ss});try{await save()}catch(e){Object.assign(state,old);throw e}window.dispatchEvent(new Event("market-portfolio-sync-complete"));refreshPrompts();
   }
   if(names.includes(C)){for(const [k,f] of remote[C])if(f.PortfolioGroup==="mine"&&f.CurrencyCode==="USD"&&!f.IsDeleted)known.add(k);state.syncedCheckpointIds=[...known];await save();}
-  report(summary+"\n\n"+(removed?removed+" deleted checkpoint(s) removed locally.\n":"")+"Confirmed "+transferred+" records "+(direction==="upload"?"inserted":"retrieved and saved locally")+". No existing records overwritten. Last successful operation: "+stamp());
+  try{window.marketPortfolioHealth?.recordManual(direction,names,conflicts.length,transferred)}catch(e){console.warn("Health review receipt",e.message)};report(summary+"\n\n"+(removed?removed+" deleted checkpoint(s) removed locally.\n":"")+"Confirmed "+transferred+" records "+(direction==="upload"?"inserted":"retrieved and saved locally")+". No existing records overwritten. Last successful operation: "+stamp());
  })}catch(e){report("Operation stopped: "+e.message+"\nConfirmed transfers before stop: "+transferred+". Re-run preview to reconcile partial results.")}finally{running=false;$("spUpload").disabled=$("spDownload").disabled=false}
 }
 
