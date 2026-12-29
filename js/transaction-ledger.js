@@ -110,6 +110,6 @@ async function load(start,end,force=false){
  const k=start===null&&end===null?"all":start+"/"+end;if(!force&&cache.has(k))return cache.get(k);
  return MarketSharePoint.transactions(async api=>{const cfg=schemaMap(api.columns);if(cfg.issues.length)throw Error(cfg.issues.join("; "));const rows=[],seen=new Set();for(const item of await (k==="all"?api.readAll():api.read(start,end))){const x=decode(item,cfg);if(!x.k||seen.has(x.k)||await ledgerKey(x.p)!==x.k)throw Error("Invalid or duplicate stored key");seen.add(x.k);rows.push(x.p);}const result={rows,loadedAt:new Date().toISOString()};cache.set(k,result);return result;});
 }
-window.MarketTransactionLedger={load,loadAll:(force=false)=>load(null,null,force),save:async(snap,sink)=>{const result=await run("save",snap,sink);cache.clear();return result;},compare:(snap,sink)=>run("compare",snap,sink),clear:()=>cache.clear()};
-$("tl-schema").onclick=()=>run("schema");$("tl-save").onclick=()=>run("save");$("tl-compare").onclick=()=>run("compare");
+window.MarketTransactionLedger={load,loadAll:(force=false)=>load(null,null,force),save:async(snap,sink)=>{const result=await run("save",snap,sink);cache.clear();if(result?.completed&&snap)try{await window.marketPortfolioHealth?.recordImport(snap,result)}catch(e){console.warn("Health receipt not saved",e.message);sink?.("Transactions saved, but health receipt could not be saved: "+e.message)}return result;},compare:(snap,sink)=>run("compare",snap,sink),clear:()=>cache.clear()};
+$("tl-schema").onclick=()=>run("schema");$("tl-save").onclick=()=>{try{void window.MarketTransactionLedger.save(window.marketDividendHistory.snapshot(),report)}catch(e){report("Stopped: "+e.message)}};$("tl-compare").onclick=()=>run("compare");
 })();
