@@ -89,7 +89,7 @@ function close(restoreFocus=true){
  if(restoreFocus)$("dashboardWatchlistAlertsToggle").focus();
 }
 function open(){
- togglePortfolioAlerts(false,false);$("dashboardWatchlistAlertsPanel").hidden=false;$("dashboardWatchlistAlertsToggle").setAttribute("aria-expanded","true");render();void initializeCached();
+ togglePortfolioAlerts(false,false);window.marketNewsDashboard?.close(false);$("dashboardWatchlistAlertsPanel").hidden=false;$("dashboardWatchlistAlertsToggle").setAttribute("aria-expanded","true");render();void initializeCached();
 }
 async function refreshAll(){
  if(refreshing)return;const symbols=eligibleSymbols();
