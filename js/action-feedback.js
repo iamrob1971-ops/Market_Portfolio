@@ -4,7 +4,7 @@
  const groups={dh:"dh-status",bt:"bt-status",ip:"ip-status",tl:"tl-status",dashboard:"dashboardRefreshAll"};
  const tracked=new Map();const actions=new Set([...Object.keys(tips).filter(id=>!/(connect|login|clear|Accounts|ip-actual|ip-projected)$/i.test(id)), "dr-apply","spUpload","spDownload","marketSpConnect","marketSpVerify","marketSpDisconnect","aiSend","aiCheckGateway","fh-refresh","fw-refresh"]);
  function group(id){return id.startsWith("dashboard")?"dashboard":id.split("-")[0];}
- function line(b){const parent=b.closest(".card")||b.parentElement;let p=parent.querySelector(".mp-action-progress");if(!p){p=document.createElement("div");p.className="mp-action-progress";p.setAttribute("role","status");p.hidden=true;const anchor=b.closest(".actions,.dashboard-top-actions")||b.parentElement;anchor.after(p);}return p;}
+ function line(b){const parent=b.closest(".card")||b.parentElement;let p=parent.querySelector(".mp-action-progress");if(!p){p=document.createElement("div");p.className="mp-action-progress";p.setAttribute("role","status");p.hidden=true;const anchor=b.closest(".actions,.dashboard-top-actions,.dashboard-value-top")||b.parentElement;anchor.after(p);}return p;}
  function tick(){for(const b of [...tracked.keys()])if(b.id==="marketSpConnect"&&window.MarketSharePoint?.isConnected()||b.id==="marketSpDisconnect"&&!window.MarketSharePoint?.isConnected())finish(b,false);const groups=new Map();for(const [b,job] of tracked){if(!groups.has(job.line))groups.set(job.line,[]);groups.get(job.line).push(job.label+" · Processing… "+Math.floor((Date.now()-job.start)/1000)+"s");}for(const [p,labels] of groups){p.hidden=false;p.textContent=labels.join(" | ");}}
  function finish(b,refresh=true){const job=tracked.get(b);if(!job)return;tracked.delete(b);b.classList.remove("mp-action-running");b.removeAttribute("aria-busy");if(![...tracked.values()].some(x=>x.line===job.line)){job.line.hidden=true;job.line.textContent="";}if(refresh)tick();}
  function start(b){if(tracked.has(b))return;const p=line(b);tracked.set(b,{start:Date.now(),line:p,label:b.textContent.trim()});b.classList.add("mp-action-running");b.setAttribute("aria-busy","true");tick();}
@@ -35,6 +35,7 @@
   "tl-save": "Save missing transaction records after confirmation; existing records are not overwritten.",
   "tl-compare": "Compare retrieved transactions against SharePoint without writing records.",
   "dashboardRefreshPrices": "Refresh independent market prices; brokerage balances, quantities and basis are unchanged.",
+  "dashboardRefreshPricesQuick": "Refresh independent market prices; brokerage balances, quantities and basis are unchanged.",
   "dashboardRefreshAll": "Run brokerage refreshes and market price/index/commodity refreshes sequentially. Review prompts if shown.",
   "dashboardRefreshFidelity": "Retrieve Fidelity holdings and balances; confirm the reviewed snapshot before applying.",
   "dashboardRefreshSchwab": "Retrieve Schwab holdings and balances; review mappings if required.",
