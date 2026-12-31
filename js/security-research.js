@@ -46,35 +46,56 @@ function calendarEntries(data,from,to){
  return [...map.values()].sort((a,b)=>a.date.localeCompare(b.date));
 }
 const datePlus=(day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10);
-let lastEarningsAttempt=0;
+let lastEarningsAttempt=0,lastEarningsAttemptScope="";
+function earningsScope(){
+ const held=[...new Set(state.holdings.filter(h=>h.kind!=="option"&&h.kind!=="money"&&h.quantity>0&&(h.currency||"USD")==="USD").map(holdingQuoteKey).filter(s=>/^[A-Z][A-Z0-9.-]{0,14}$/.test(s||"")))].sort().map(symbol=>({symbol,calendarSymbol:symbol}));
+ const watched=(window.marketWatchlistAlerts?.earningsTargets()||[]).slice().sort((a,b)=>a.symbol.localeCompare(b.symbol));
+ return {held,watched,key:JSON.stringify([held.map(x=>x.symbol),watched.map(x=>[x.symbol,x.calendarSymbol])])};
+}
+// One public calendar response, two independent sets of alert records and dismissals.
+function mergeCalendarAlerts(old,targets,entries,day,now){
+ const byCalendar=new Map();
+ for(const t of targets){if(!byCalendar.has(t.calendarSymbol))byCalendar.set(t.calendarSymbol,new Set());byCalendar.get(t.calendarSymbol).add(t.symbol);}
+ const other=old.filter(a=>a.rule!=="earnings"),previous=old.filter(a=>a.rule==="earnings"),next=[],priorById=new Map(previous.map(a=>[a.id,a]));
+ for(const row of entries)for(const symbol of byCalendar.get(row.symbol)||[]){
+  const id=JSON.stringify([symbol,"USD","earnings",row.date]),prior=priorById.get(id);
+  next.push({id,symbol,currency:"USD",rule:"earnings",label:"Earnings",eventDate:row.date,hour:row.hour,asof:now,source:"Finnhub",dismissed:!!prior?.dismissed});
+ }
+ // Retain same-event dismissals if a calendar entry temporarily disappears.
+ const ids=new Set(next.map(a=>a.id)),retained=previous.filter(a=>a.dismissed&&a.eventDate>=day&&!ids.has(a.id));
+ return {records:[...other,...retained,...next],count:next.length};
+}
+function notices(portfolio,watchlist=portfolio){window.marketEarningsNotice=portfolio;window.marketWatchlistEarningsNotice=watchlist;renderPortfolioAlerts();}
 window.marketEarningsRefresh=async(force=false)=>{
  if(!window.marketPortfolioLocalReady||window.marketEarningsBusy)return;
- if(!force&&Date.now()-lastEarningsAttempt<6*3600000)return;
- if(!force&&state.earningsCheckedAt&&Date.now()-Date.parse(state.earningsCheckedAt)<6*3600000)return;
- if(!key()){window.marketEarningsNotice="Finnhub key required. Enter it in Price Refresh, then Check earnings.";renderPortfolioAlerts();return}
- const original=state,day=earningsDayKey(),end=datePlus(day,7),button=document.getElementById("dashboardEarningsRefresh"),message=document.getElementById("dashboardEarningsStatus");
- const eligible=()=>new Set(state.holdings.filter(h=>h.kind!=="option"&&h.kind!=="money"&&h.quantity>0&&(h.currency||"USD")==="USD").map(holdingQuoteKey).filter(s=>/^[A-Z][A-Z0-9.-]{0,14}$/.test(s||"")));
- if(!eligible().size){window.marketEarningsNotice="No eligible USD holdings to check.";renderPortfolioAlerts();return}
- lastEarningsAttempt=Date.now();window.marketEarningsBusy=true;if(button)button.disabled=true;if(message)message.textContent="Checking Finnhub earnings calendar…";
+ const initial=earningsScope(),nowMs=Date.now();
+ if(!force&&state.earningsScopeKey===initial.key&&state.earningsCheckedAt&&nowMs-Date.parse(state.earningsCheckedAt)<6*3600000)return;
+ // Membership changes may need a fresh calendar check, but never hammer the provider.
+ if(!force&&lastEarningsAttempt&&nowMs-lastEarningsAttempt<(lastEarningsAttemptScope===initial.key?6*3600000:60000))return;
+ if(!key()){notices("Finnhub key required. Enter it in Price Refresh, then Check earnings.");return;}
+ if(!initial.held.length&&!initial.watched.length){notices("No eligible USD holdings to check.","No eligible US watchlist tickers to check.");return;}
+ const original=state,day=earningsDayKey(),end=datePlus(day,7);
+ const buttons=["dashboardEarningsRefresh","dashboardWatchlistEarningsRefresh"].map(id=>document.getElementById(id)).filter(Boolean);
+ const messages=["dashboardEarningsStatus","dashboardWatchlistEarningsStatus"].map(id=>document.getElementById(id)).filter(Boolean);
+ lastEarningsAttempt=nowMs;lastEarningsAttemptScope=initial.key;window.marketEarningsBusy=true;
+ buttons.forEach(b=>b.disabled=true);messages.forEach(m=>m.textContent="Checking Finnhub earnings calendar…");
  try{
-  const data=await api("calendar/earnings",{from:day,to:end});
-  const entries=calendarEntries(data,day,end);
+  const data=await api("calendar/earnings",{from:day,to:end}),entries=calendarEntries(data,day,end);
   if(state!==original)throw Error("Portfolio changed during calendar check.");
-  const held=eligible(),now=new Date().toISOString(),old=Array.isArray(state.portfolioAlerts)?state.portfolioAlerts:[];
-  const other=old.filter(a=>a.rule!=="earnings"),previous=old.filter(a=>a.rule==="earnings"),next=[];
-  for(const row of entries.filter(x=>held.has(x.symbol))){
-   const id=JSON.stringify([row.symbol,"USD","earnings",row.date]),prior=previous.find(a=>a.id===id);
-   next.push({id,symbol:row.symbol,currency:"USD",rule:"earnings",label:"Earnings",eventDate:row.date,hour:row.hour,asof:now,source:"Finnhub",dismissed:!!prior?.dismissed});
-  }
-  // Keep dismissals for the same event even if it disappears temporarily; remove superseded active entries.
-  const ids=new Set(next.map(a=>a.id));
-  const retained=previous.filter(a=>a.dismissed&&a.eventDate>=day&&!ids.has(a.id));
-  const previousCheck=state.earningsCheckedAt;
-  state.portfolioAlerts=[...other,...retained,...next];state.earningsCheckedAt=now;
-  try{await save()}catch(err){if(state===original){state.portfolioAlerts=old;state.earningsCheckedAt=previousCheck}throw err}
-  window.marketEarningsNotice="Finnhub checked "+new Date(now).toLocaleString()+" · "+next.length+" matching upcoming event(s) across stored portfolios. Calendar dates may change.";
- }catch(err){window.marketEarningsNotice="Earnings check unavailable: "+String(err.message||err)+". Previously saved alerts retained."}
- finally{window.marketEarningsBusy=false;if(button)button.disabled=false;renderPortfolioAlerts()}
+  const scope=earningsScope(),now=new Date().toISOString(),old=Array.isArray(state.portfolioAlerts)?state.portfolioAlerts:[],oldWatch=Array.isArray(state.watchlistAlerts)?state.watchlistAlerts:[];
+  const portfolio=mergeCalendarAlerts(old,scope.held,entries,day,now),watchlist=mergeCalendarAlerts(oldWatch,scope.watched,entries,day,now);
+  const previousCheck=state.earningsCheckedAt,previousWatchCheck=state.watchlistEarningsCheckedAt,previousScope=state.earningsScopeKey;
+  state.portfolioAlerts=portfolio.records;state.watchlistAlerts=watchlist.records;state.earningsCheckedAt=now;state.watchlistEarningsCheckedAt=now;state.earningsScopeKey=scope.key;
+  try{await save()}catch(err){if(state===original){
+   // Roll back only if these arrays are still the staged values; do not erase concurrent quote alerts.
+   if(state.portfolioAlerts===portfolio.records)state.portfolioAlerts=old;
+   if(state.watchlistAlerts===watchlist.records)state.watchlistAlerts=oldWatch;
+   state.earningsCheckedAt=previousCheck;state.watchlistEarningsCheckedAt=previousWatchCheck;state.earningsScopeKey=previousScope;
+  }throw err;}
+  window.marketEarningsNotice="Finnhub checked "+new Date(now).toLocaleString()+" · "+portfolio.count+" matching upcoming event(s) across stored portfolios. Calendar dates may change.";
+  window.marketWatchlistEarningsNotice="Finnhub checked "+new Date(now).toLocaleString()+" · "+watchlist.count+" matching upcoming event(s) across "+scope.watched.length+" eligible US watchlist ticker(s). Calendar dates may change.";
+ }catch(err){const message="Earnings check unavailable: "+String(err.message||err)+". Previously saved alerts retained.";window.marketEarningsNotice=message;window.marketWatchlistEarningsNotice=message;}
+ finally{window.marketEarningsBusy=false;buttons.forEach(b=>b.disabled=false);renderPortfolioAlerts();}
 };
 window.addEventListener("focus",()=>{if(window.marketPortfolioLocalReady)renderPortfolioAlerts()});
 let lastAlertDay=earningsDayKey();setInterval(()=>{const day=earningsDayKey();if(window.marketPortfolioLocalReady&&day!==lastAlertDay){lastAlertDay=day;renderPortfolioAlerts()}},60000);

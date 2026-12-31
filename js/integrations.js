@@ -151,6 +151,7 @@ function storeMarketQuote(symbol,q){
  const range52=low>0&&high>=low&&Number.isFinite(high)?{low,high,currency,source,asof:new Date().toISOString()}:previous?.range52;
  state.marketQuotes[symbol]={range52:range52||null,price:Number(q.price),previousClose:Number(q.previousClose)>0?Number(q.previousClose):null,asof:q.asof,source:q.source||"Finnhub",quoteTime:q.quoteTime||null,realtime:q.realtime??null,bid:q.bid??null,ask:q.ask??null,totalVolume:q.totalVolume??null,providerSymbol:q.providerSymbol||null,currency:q.currency||"USD",open:q.open??null,high:q.high??null,low:q.low??null,fetchedAt:new Date().toISOString()};
  try{if(typeof recordPortfolioQuoteAlerts==="function")recordPortfolioQuoteAlerts(symbol,{...q,currency,source},previous?.range52,low>0&&high>=low&&Number.isFinite(high)?range52:null)}catch(e){console.warn("Portfolio alerts:",e)}
+ try{window.marketWatchlistAlerts?.recordQuote(symbol,{...q,currency,source},previous?.range52,low>0&&high>=low&&Number.isFinite(high)?range52:null)}catch(e){console.warn("Watchlist alerts:",e)}
  return true;
 }
 const schwabOrigin="https://market-portfolio-gateway-dafrbba7grdjgbhn.westus3-01.azurewebsites.net";
@@ -219,7 +220,7 @@ async function fallbackQuote(symbol){
 async function refreshTicker(symbol){
  symbol=String(symbol||"").trim().toUpperCase();
  if(!/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol))return;
- if(singleRefreshing||busy){toast("Another quote refresh is in progress.");return}
+ if(singleRefreshing||busy||watchlistRefreshing){toast("Another quote refresh is in progress.");return}
  const buttons=[...document.querySelectorAll("[data-refresh-ticker]")].filter(b=>b.dataset.refreshTicker===symbol);
  singleRefreshing=true;buttons.forEach(b=>b.disabled=true);
  try{
@@ -293,7 +294,7 @@ async function collectPortfolioQuotes(ss,{schwab,eod,fallback,mapped,stopped,rep
  return {quotes:ss.filter(s=>results.has(s)||issues.has(s)).map(s=>results.get(s)||issues.get(s)),diagnostics:diagnosticsText(),fallbackStopped};
 }
 async function refreshPortfolioPrices(ss){
- if(busy||singleRefreshing){status("Another quote refresh is in progress.");return;}
+ if(busy||singleRefreshing||watchlistRefreshing){status("Another quote refresh is in progress.");return;}
  ss=[...new Set(ss)];if(!ss.length){status("No eligible stock / ETF tickers in selected owner view.");return;}
  busy=true;stopRequested=false;refreshTargetCount=ss.length;quotes=[];const started=performance.now();
  el("fh-refresh").disabled=true;el("fh-stop").disabled=false;el("fh-apply").disabled=true;
@@ -314,7 +315,7 @@ window.marketPortfolioRefreshPrices=()=>refreshPortfolioPrices(allQuoteSymbols()
 window.marketSchwabBatch=schwabBatch;
 let watchlistRefreshing=false;
 window.marketRefreshWatchlistQuotes=async input=>{
- if(watchlistRefreshing||busy||singleRefreshing)return {message:"Another quote refresh is running."};
+ if(watchlistRefreshing||busy||singleRefreshing)return {busy:true,message:"Another quote refresh is running."};
  const allTargets=[...new Set(input.map(s=>String(s).toUpperCase()))].filter(s=>/^[A-Z][A-Z0-9.-]{0,14}(?::[A-Z0-9]{4})?$/.test(s));
  const targets=allTargets.filter(s=>!s.includes(":")&&!eodSymbol(s)),international=allTargets.filter(s=>s.includes(":")),eodTargets=allTargets.filter(s=>!s.includes(":")&&eodSymbol(s));
  watchlistRefreshing=true;let good=0,details=0,failed=0,schwabError=null;const missing=[],diagnostics=[];
