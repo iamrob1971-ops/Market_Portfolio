@@ -46,6 +46,40 @@
    return next;
   }finally{yearEndReplacing=false;}
  }
+ // Explicit user-confirmed correction of an already synchronized baseline; ordinary sync remains insert-only.
+ function yearEndRecaptureStatus(y){
+  const k=yearEndKey(y),saved=state.yearEndPositions?.[y],r=remote.get(k);
+  if(!localReady||!connected()||!initialized||!loaded)return {allowed:false,reason:"Connect SharePoint and wait for configuration synchronization, then reopen this dialog."};
+  if(syncFlight||seeding||yearEndReplacing)return {allowed:false,reason:"Configuration synchronization or baseline save is in progress. Wait, then reopen."};
+  if(conflicts.has(k)||pending()[k]||!r||!r.etag||r.etag==="*"||bases()[k]!==r.etag||!validYearEnd(saved)||!same(saved,r.data))return {allowed:false,reason:"A matching, confirmed SharePoint baseline is required. Review the synchronization status first."};
+  return {allowed:true,reason:"Synchronized baseline confirmed. You can deliberately recapture it within the year-end window.",revision:r.revision};
+ }
+ async function recaptureSyncedYearEnd(y,expectedCapturedAt,data){
+  const k=yearEndKey(y),w=window.marketYearEnd?.window?.(),check=yearEndRecaptureStatus(y),old=state.yearEndPositions?.[y],prior=remote.get(k);
+  if(!check.allowed)throw Error(check.reason);
+  if(!w?.eligible||w.year!==y||filter!=="mine"||state.dashboardPrivacyHidden||!validYearEnd(data)||data.year!==y||data.referenceDate!==w.final||old.capturedAt!==expectedCapturedAt)throw Error("The capture window, portfolio scope or saved baseline changed. Reopen and review.");
+  const next=JSON.parse(JSON.stringify(data));let attempted=false,verified=false;
+  yearEndReplacing=true;
+  try{
+   await window.MarketSharePoint.configurations(async api=>{
+    const items=await api.read(),fresh=parse(items),r=fresh.get(k),current=window.marketYearEnd?.window?.();
+    if(!current?.eligible||current.year!==y||filter!=="mine"||state.dashboardPrivacyHidden||!connected()||pending()[k]||!same(state.yearEndPositions?.[y],old))throw Error("The capture window or local baseline changed; nothing written.");
+    if(fresh.get(marker)?.data.status!=="complete"||!r||r.id!==prior.id||r.etag!==prior.etag||r.revision!==prior.revision||!same(r.data,old))throw Error("SharePoint baseline changed since review. Nothing written. Synchronize and reopen.");
+    const f=fields(k,"Preference",next,r.revision+1);
+    f.Description="User-confirmed year-end position baseline; recaptured from "+old.capturedAt;
+    attempted=true;await api.patch(r.id,r.etag,f);
+    const after=await api.read(),v=parse(after).get(k);
+    if(!v||v.id!==r.id||!v.etag||v.etag==="*"||v.revision!==r.revision+1||!same(v.data,next))throw Error("Replacement readback did not match.");
+    verified=true;setRemote(after);state.yearEndPositions={...state.yearEndPositions,[y]:next};bases()[k]=v.etag;
+    await save();return v;
+   });
+   message(describe());return {data:next,revision:remote.get(k).revision};
+  }catch(e){
+   if(verified)throw Error("SharePoint replacement verified, but local save or refresh failed. Retry configuration sync to retrieve it. "+e.message);
+   if(attempted)throw Error("SharePoint replacement not verified. Retry configuration sync and inspect the saved capture before trying again. "+e.message);
+   throw e;
+  }finally{yearEndReplacing=false;}
+ }
  function prepareYearEnd(){for(const [y,d] of Object.entries(state.yearEndPositions||{})){const k=yearEndKey(y),r=remote.get(k);if(!validYearEnd(d)||pending()[k])continue;if(r&&!bases()[k]&&!same(d,r.data)){pending()[k]={type:"Preference",data:d,base:null};conflicts.add(k);}else if(!r)markYearEnd(Number(y));}}
  const reviewData=()=>JSON.parse(JSON.stringify(state.performanceReviews||{kind:"performance-reviews-v1",records:[]}));
  const validReviews=d=>window.marketPerformance?.validReviews(d)===true;
@@ -214,7 +248,7 @@
  return !conflicts.has(holdingsKey)&&!pending()[holdingsKey];
 }
 function holdingsConflictInfo(){const p=pending()[holdingsKey],r=remote.get(holdingsKey);return {conflict:conflicts.has(holdingsKey),pending:!!p,cloud:!!r,localSummary:summary(holdingsKey,p?.data),cloudSummary:summary(holdingsKey,r?.data)};}
-window.marketConfigSync={markHealthImport,healthStatus:()=>({initialized,loaded,pending:Object.keys(pending()).length,conflicts:conflicts.size,healthPending:Object.keys(pending()).filter(isHealthKey).length,status:spStatus.textContent}),syncHealth:sync,markAttributions,attributionStatus,attributionConflict:()=>conflicts.has(attributionKey),syncAttributions:sync,markYearEnd,yearEndStatus,yearEndReplacementStatus,replacePendingYearEnd,yearEndConflict:y=>conflicts.has(yearEndKey(y)),syncYearEnd:sync,markPerformanceReviews,performanceReviewStatus,performanceReviewConflict:()=>conflicts.has(performanceReviewKey),syncPerformanceReviews:sync,resolveHoldings,holdingsConflictInfo,markHoldings,holdingsConflict:()=>conflicts.has(holdingsKey),syncHoldings:sync,focusAccountKey:accountKey,markSupplemental,supplementalStatus,supplementalConflict:()=>conflicts.has(supplementalKey),syncSupplemental:sync,markFocus,focusConflict:()=>conflicts.has(focusKey),focusStatus:()=>conflicts.has(focusKey)?"Focus account conflict":pending()[focusKey]?"Focus selections saved locally · sync pending":connected()&&remote.has(focusKey)?"Focus selections synced to SharePoint":"Focus selections synchronize when connected",resolveFocus(useCloud){if(!conflicts.has(focusKey))return;const r=remote.get(focusKey);if(useCloud){if(!r)return;delete pending()[focusKey];conflicts.delete(focusKey);applyFocus(r.data);bases()[focusKey]=r.etag;}else mark(focusKey,"Preference",focusData());return save().then(sync);},syncFocus:sync,localReady(){localReady=true;if(connected())void sync();else{message("Configuration: connect to Microsoft to synchronize account labels and owners.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");}},beforeSave:apply,markAccount,markOwner,markWatchlist,edited,syncWatchlist:sync,watchlistConflict:()=>conflicts.has(watchKey)};
+window.marketConfigSync={markHealthImport,healthStatus:()=>({initialized,loaded,pending:Object.keys(pending()).length,conflicts:conflicts.size,healthPending:Object.keys(pending()).filter(isHealthKey).length,status:spStatus.textContent}),syncHealth:sync,markAttributions,attributionStatus,attributionConflict:()=>conflicts.has(attributionKey),syncAttributions:sync,markYearEnd,yearEndStatus,yearEndReplacementStatus,replacePendingYearEnd,yearEndRecaptureStatus,recaptureSyncedYearEnd,yearEndConflict:y=>conflicts.has(yearEndKey(y)),syncYearEnd:sync,markPerformanceReviews,performanceReviewStatus,performanceReviewConflict:()=>conflicts.has(performanceReviewKey),syncPerformanceReviews:sync,resolveHoldings,holdingsConflictInfo,markHoldings,holdingsConflict:()=>conflicts.has(holdingsKey),syncHoldings:sync,focusAccountKey:accountKey,markSupplemental,supplementalStatus,supplementalConflict:()=>conflicts.has(supplementalKey),syncSupplemental:sync,markFocus,focusConflict:()=>conflicts.has(focusKey),focusStatus:()=>conflicts.has(focusKey)?"Focus account conflict":pending()[focusKey]?"Focus selections saved locally · sync pending":connected()&&remote.has(focusKey)?"Focus selections synced to SharePoint":"Focus selections synchronize when connected",resolveFocus(useCloud){if(!conflicts.has(focusKey))return;const r=remote.get(focusKey);if(useCloud){if(!r)return;delete pending()[focusKey];conflicts.delete(focusKey);applyFocus(r.data);bases()[focusKey]=r.etag;}else mark(focusKey,"Preference",focusData());return save().then(sync);},syncFocus:sync,localReady(){localReady=true;if(connected())void sync();else{message("Configuration: connect to Microsoft to synchronize account labels and owners.");watchMessage("Watchlists saved locally · connect Microsoft to synchronize.");}},beforeSave:apply,markAccount,markOwner,markWatchlist,edited,syncWatchlist:sync,watchlistConflict:()=>conflicts.has(watchKey)};
 })(function accountKey(a){
  const p=a.connected;if(!p)return null;
  const broker=String(p.brokerKey||a.broker||"").toLowerCase().replace(/[^a-z0-9]/g,"");

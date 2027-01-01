@@ -13,7 +13,7 @@ function fixture({existing,initial,cloudRecords=[],failSave=false}={}){
  class Element{constructor(){this.children=[];this.style={};this.hidden=false;this.disabled=false;this.textContent="";this.firstElementChild={append:(...args)=>this.children.push(...args)};}setAttribute(){}prepend(n){this.children.unshift(n)}append(...args){this.children.push(...args)}replaceChildren(...args){this.children=args}}
  const get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
  class FixedDate extends Date{constructor(...args){super(...(args.length?args:[now]))}static now(){return Date.parse(now)}}
- const window={addEventListener:(e,fn)=>{(events[e]??=[]).push(fn)},dispatchEvent:()=>{},marketCheckpointPerformance:{trading:k=>![0,6].includes(new Date(k+"T12:00:00Z").getUTCDay())&&!k.endsWith("-01-01")},MarketSharePoint:{isConnected:()=>online,configurations:async fn=>fn({read:async()=>{reads.push(1);if(holdRead)await holdRead;return [...cloud.values()].map(clone)},insert:async f=>{assert.ok(![...cloud.values()].some(r=>r.fields.ConfigKey===f.ConfigKey),"unique key");writes.push(["insert",clone(f)]);cloud.set("new",row(f.ConfigKey,JSON.parse(f.ConfigData),"new"))},patch:async(id,etag,f)=>{writes.push(["patch",clone(f)]);cloud.set(id,row(f.ConfigKey,JSON.parse(f.ConfigData),id,etag))}})}};
+ const window={addEventListener:(e,fn)=>{(events[e]??=[]).push(fn)},dispatchEvent:()=>{},marketCheckpointPerformance:{trading:k=>![0,6].includes(new Date(k+"T12:00:00Z").getUTCDay())&&!k.endsWith("-01-01")},MarketSharePoint:{isConnected:()=>online,configurations:async fn=>fn({read:async()=>{reads.push(1);if(holdRead)await holdRead;return [...cloud.values()].map(clone)},insert:async f=>{assert.ok(![...cloud.values()].some(r=>r.fields.ConfigKey===f.ConfigKey),"unique key");writes.push(["insert",clone(f)]);cloud.set("new",row(f.ConfigKey,JSON.parse(f.ConfigData),"new"))},patch:async(id,etag,f)=>{writes.push(["patch",clone(f)]);assert.equal(cloud.get(id).eTag,etag);const next=row(f.ConfigKey,JSON.parse(f.ConfigData),id,etag+"-new");next.fields.Revision=f.Revision;next.fields.Description=f.Description;cloud.set(id,next)}})}};
  const context=vm.createContext({state,window,Date:FixedDate,Intl,Event,console,filter:"mine",document:{getElementById:get,createElement:()=>new Element()},accounts:()=>state.accounts,validHoldingProfiles:()=>false,holdingProfiles:()=>({}),confirm:()=>true,toast:()=>{},setTimeout:()=>0,clearTimeout:()=>{},save:async()=>{window.marketConfigSync.beforeSave();if(holdSave)await holdSave;if(fail)throw Error("disk failed");disk=clone(state)}});
  vm.runInContext(section("function yearEndWindow(","function yearEndPositionRecord("),context);
  vm.runInContext(config,context);
@@ -68,4 +68,24 @@ test("broker snapshot warning independent of current market quote; dialog wiring
  const dialog=section("function openYearEndPositions(", 'document.addEventListener("click",e=>{if(e.target.closest("#yearEndPositionsOpen"))');
  assert.ok(dialog.includes("Replace local baseline")&&dialog.includes("Previous capture:")&&dialog.includes("Replacement:")&&dialog.includes("Current brokerage snapshot timestamps")&&dialog.includes("sync.replacePendingYearEnd"));
  assert.ok(config.includes("if(isYearEndKey(k)&&r){conflicts.add(k);continue;}"));
+});
+test("explicit synchronized recapture uses ETag patch of same record, increments revision and verifies readback",async()=>{
+ const old=baseline(),f=fixture({existing:old,cloudRecords:[row(key,old,"remote")]});f.online(true);await f.api.syncYearEnd();
+ assert.equal(f.api.yearEndRecaptureStatus(2026).allowed,true);
+ const next=baseline(27,"2027-01-01T13:30:00Z");next.records.push(["a","SIL","stock","USD",5,50,75,15,1,"2026-12-31T21:00:00Z","Broker","h2"]);
+ const result=await f.api.recaptureSyncedYearEnd(2026,old.capturedAt,next);
+ assert.equal(result.revision,2);assert.equal(f.writes.length,1);assert.equal(f.writes[0][0],"patch");assert.equal(f.cloud.size,2);assert.equal(f.cloud.get("remote").fields.Revision,2);
+ assert.deepEqual(JSON.parse(f.cloud.get("remote").fields.ConfigData),next);assert.deepEqual(f.disk().yearEndPositions[2026],next);assert.equal(f.state.configSyncPending[key],undefined);assert.equal(f.state.configSyncBases[key],'"etag1"-new');
+ await f.api.syncYearEnd();assert.equal(f.writes.length,1);assert.equal(f.api.yearEndRecaptureStatus(2026).revision,2);
+});
+test("changed server revision and closed window abort recapture without write",async()=>{
+ const old=baseline(),f=fixture({existing:old,cloudRecords:[row(key,old,"remote")]});f.online(true);await f.api.syncYearEnd();
+ const next=baseline(27,"2027-01-01T13:30:00Z");f.date("2027-01-04T05:01:00Z");await assert.rejects(f.api.recaptureSyncedYearEnd(2026,old.capturedAt,next),/changed/);f.date("2027-01-01T13:30:00Z");
+ const independent=row(key,baseline(100),"remote","different");independent.fields.Revision=2;f.cloud.set("remote",independent);
+ await assert.rejects(f.api.recaptureSyncedYearEnd(2026,old.capturedAt,next),/SharePoint baseline changed/);assert.equal(f.writes.length,0);assert.deepEqual(f.disk().yearEndPositions[2026],old);
+});
+test("cloud recapture refuses disconnected or pending capture; UI exposes explicit separate action",async()=>{
+ const old=baseline(),f=fixture({existing:old});assert.equal(f.api.yearEndRecaptureStatus(2026).allowed,false);
+ await assert.rejects(f.api.recaptureSyncedYearEnd(2026,old.capturedAt,baseline(27)),/Connect SharePoint/);
+ assert.ok(index.includes("Recapture synchronized baseline"));assert.ok(index.includes("New securities in capture:"));assert.ok(index.includes("SUCCESS · SharePoint baseline recaptured and verified"));
 });
