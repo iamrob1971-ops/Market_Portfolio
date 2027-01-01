@@ -113,7 +113,7 @@ function evaluate(input,holding,year,reviews={}){
  for(const ts of days.values())if(ts.some(t=>t.side==="buy")&&ts.some(t=>t.side==="sell")){const times=ts.map(t=>t.r.raw?.activityTime||t.r.raw?.date);if(times.some(x=>!x||!String(x).includes("T")||!Number.isFinite(Date.parse(x)))||new Set(times.map(x=>Date.parse(x))).size!==times.length)return fail("Same-day buys and sales lack exact execution ordering");}
  const eventTime=e=>{const t=Date.parse(e.r.raw?.activityTime||e.r.raw?.date||"");return Number.isFinite(t)?t:Date.parse(e.r.date)};
  const events=[...trades.map(t=>({...t,kind:"trade"})),...divs.map(x=>({...x,kind:"div"}))].sort((a,b)=>a.r.date.localeCompare(b.r.date)||(a.kind!==b.kind?a.kind==="div"?-1:1:eventTime(a)-eventTime(b))||String(a.r.key).localeCompare(String(b.r.key)));
- let lots=[],qty=0,all=empty(),cycle=empty(),started=false,realizedYtd=0,cycleStart=null,opening=false,rocBasis=0;
+ let lots=[],qty=0,all=empty(),cycle=empty(),started=false,realizedYtd=0,cycleStart=null,opening=false,rocBasis=0,saleEvents=[];
  const credit=(k,v)=>{all[k]+=v;cycle[k]+=v};
  for(const e of events){
   if(e.kind==="div"){if(!started)return fail("Distribution before first recorded purchase; opening history missing");
@@ -135,14 +135,14 @@ function evaluate(input,holding,year,reviews={}){
    let remain=e.qty,cost=0;while(remain>eps&&lots.length){const lot=lots[0],take=Math.min(remain,lot.qty),portion=lot.cost*take/lot.qty;cost+=portion;lot.qty-=take;lot.cost-=portion;remain-=take;if(lot.qty<=eps)lots.shift()}
    if(remain>eps)return fail("Unmatched sale lot");
    qty-=e.qty;if(Math.abs(qty)<eps){qty=0;lots=[]}
-   const gain=e.cash-cost;credit("sales",e.cash);credit("realized",gain);if(e.r.date.slice(0,4)===year)realizedYtd+=gain;
+   const gain=e.cash-cost;saleEvents.push({key:e.r.key,date:e.r.date,qty:e.qty,proceeds:e.cash,cost,gain});credit("sales",e.cash);credit("realized",gain);if(e.r.date.slice(0,4)===year)realizedYtd+=gain;
   }
  }
  const reconstructedBasis=lots.reduce((a,l)=>a+l.cost,0)-rocBasis,expected=n(holding.basis),value=n(holding.value),shares=n(holding.quantity);
  if(shares===null||expected===null||value===null||shares<0||!near(qty,shares,Math.max(.00001,shares*1e-7)))return fail("Recorded quantities do not match current holdings");
  if(!near(reconstructedBasis,expected,Math.max(.50,expected*.0005)))return fail("Reconstructed FIFO basis differs from broker basis");
  const metrics=(x)=>{const capital=x.buys-x.reinvested,net=x.buys-x.sales-x.dividends,profit=value-net,recovered=x.sales+x.dividends-x.reinvested;return {profit,capital,net,recovered,returnPct:capital>0?100*profit/capital:null,recoveredPct:capital>0?100*recovered/capital:null,effective:shares>0?net/shares:null}};
- return {ok:true,estimate:true,shares,realizedYtd,realizedAll:all.realized,cycle:metrics(cycle),all:metrics(all),cycleStart,firstDate:rows[0].date,opening,reason:(opening?"Transfer opening-basis estimate; earlier ownership history excluded. Quantity and basis reconcile; not lifetime or official tax-lot performance.":"Recorded-history FIFO estimate; quantity and basis reconcile, historical completeness not independently verified.")+(rocBasis?" Return of capital included once; remaining aggregate basis reduction reconciles.":"")};
+ return {ok:true,estimate:true,shares,realizedYtd,realizedAll:all.realized,saleEvents,cycle:metrics(cycle),all:metrics(all),cycleStart,firstDate:rows[0].date,opening,reason:(opening?"Transfer opening-basis estimate; earlier ownership history excluded. Quantity and basis reconcile; not lifetime or official tax-lot performance.":"Recorded-history FIFO estimate; quantity and basis reconcile, historical completeness not independently verified.")+(rocBasis?" Return of capital included once; remaining aggregate basis reduction reconciles.":"")};
 }
 // Recover only flat-to-flat trade cycles whose share boundaries can be
 // independently anchored to the current broker quantity. Never invent opening lots.
@@ -176,20 +176,20 @@ function partialRealized(rows,holding,year,reviews={}){
   const delta=events.reduce((s,t)=>s+t.delta,0),before=q-delta;if(before<-eps)break;
   records.unshift({date,before:Math.abs(before)<eps?0:before,after:Math.abs(q)<eps?0:q,events,barrier:roc||events.some(x=>x.barrier)});q=Math.max(0,before);
  }
- let cycle=null,all=0,ytd=0,count=0,ytdCount=0,cycles=[];
+ let cycle=null,all=0,ytd=0,count=0,ytdCount=0,cycles=[],saleEvents=[];
  for(const day of records){
   if(day.barrier){cycle=null;continue;}
-  if(day.before===0&&day.events.some(t=>t.side==="buy"))cycle={start:day.date,lots:[],gain:0,ytd:0,sales:0,ytdSales:0};
+  if(day.before===0&&day.events.some(t=>t.side==="buy"))cycle={start:day.date,lots:[],gain:0,ytd:0,sales:0,ytdSales:0,saleEvents:[]};
   if(!cycle)continue;
   for(const t of day.events){
    if(t.side==="buy")cycle.lots.push({qty:t.qty,cost:t.cash});
    else{let left=t.qty,cost=0;while(left>eps&&cycle.lots.length){const l=cycle.lots[0],take=Math.min(left,l.qty),part=l.cost*take/l.qty;cost+=part;left-=take;l.qty-=take;l.cost-=part;if(l.qty<=eps)cycle.lots.shift();}
-    if(left>eps){cycle=null;break}const gain=t.cash-cost;cycle.gain+=gain;cycle.sales++;if(day.date.slice(0,4)===year){cycle.ytd+=gain;cycle.ytdSales++;}
+    if(left>eps){cycle=null;break}const gain=t.cash-cost;cycle.saleEvents.push({key:t.r.key,date:day.date,qty:t.qty,proceeds:t.cash,cost,gain});cycle.gain+=gain;cycle.sales++;if(day.date.slice(0,4)===year){cycle.ytd+=gain;cycle.ytdSales++;}
    }
   }
-  if(cycle&&day.after===0){if(cycle.sales&&cycle.lots.length===0){all+=cycle.gain;ytd+=cycle.ytd;count+=cycle.sales;ytdCount+=cycle.ytdSales;cycles.push({start:cycle.start,end:day.date,gain:cycle.gain,sales:cycle.sales});}cycle=null;}
+  if(cycle&&day.after===0){if(cycle.sales&&cycle.lots.length===0){all+=cycle.gain;ytd+=cycle.ytd;count+=cycle.sales;ytdCount+=cycle.ytdSales;saleEvents.push(...cycle.saleEvents);cycles.push({start:cycle.start,end:day.date,gain:cycle.gain,sales:cycle.sales});}cycle=null;}
  }
- return count?{all,ytd:ytdCount?ytd:null,count,ytdCount,cycles,reason:"Independently reconstructed closed ownership cycles, anchored to current share quantity through known position movements. Other realized results may be missing; not official tax lots."}:null;
+ return count?{all,ytd:ytdCount?ytd:null,count,ytdCount,cycles,saleEvents,reason:"Independently reconstructed closed ownership cycles, anchored to current share quantity through known position movements. Other realized results may be missing; not official tax lots."}:null;
 }
 function addPartial(proxy,partial){
  if(!proxy)return null;const realized=partial?.all??0,historyProfit=proxy.profit===null?null:proxy.profit+realized;
@@ -320,5 +320,5 @@ function markup(result,key){
  const percent=["economicCyclePct","economicAllPct","capitalRecovered"].includes(key),color=key==="effectiveCost"||key==="capitalRecovered"?"":v>=0?"positive":"negative";
  return '<span class="'+color+'" title="'+tip+'">'+(approx?'≈ ':'')+(percent?pct(v):money(v))+(metric?.partial?' (partial)':' *')+'</span>'+(reviewId&&(approx||result.opening||result.children?.some(r=>r.opening||r.closed))?'<button type="button" class="btn secondary"'+reviewAttr+' title="Review activity" aria-label="Review activity" style="padding:0 3px;border:none;background:transparent">ⓘ</button>':'');
 }
-window.marketPerformance={fields,evaluate,trade,reinvestmentPairs,resolveAccounts,positionResults,closedResults,combined,get,markup,validReviews,basisProxy,partialRealized,addPartial,autoOpening,clearReviewRegistry,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
+window.marketPerformance={fields,evaluate,trade,reinvestmentPairs,resolveAccounts,positionResults,closedResults,combined,get,markup,validReviews,fingerprint,isTransfer,basisProxy,partialRealized,addPartial,autoOpening,clearReviewRegistry,refresh:()=>window.marketDashboardIncome?.loadArchive(true)};
 })();

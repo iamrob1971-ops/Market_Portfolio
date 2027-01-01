@@ -39,7 +39,7 @@ function recordManual(direction,names,conflicts,transferred){put(direction,{at:n
 function recordBackup(){put("backup",{at:new Date().toISOString()});draw()}
 const el=(parent,tag,value,cls)=>{const n=document.createElement(tag);if(value!==undefined)n.textContent=value;if(cls)n.className=cls;parent.append(n);return n};
 const btn=(parent,label,action)=>{const b=el(parent,"button",label,"btn secondary");b.type="button";b.onclick=action;return b};
-function go(name,target,click=false){tab(name);if(!$(name)?.classList.contains("show"))return;const x=$(target);if(x){x.scrollIntoView({block:"center",behavior:"smooth"});if(click&&!x.disabled)x.click()}}
+function go(name,target,click=false){tab(name);if(name==="income"&&$(name)?.classList.contains("show"))window.marketAnnualPerformance?.open("income");if(!$(name)?.classList.contains("show"))return;const x=$(target);if(x){x.scrollIntoView({block:"center",behavior:"smooth"});if(click&&!x.disabled)x.click()}}
 let ledger=null,ledgerError="",ledgerBusy=false,syncBusy=false;
 const panel=el(root,"div",undefined,"card health-panel"),head=el(panel,"div",undefined,"health-header");
 el(head,"h2","Portfolio Health Center");const summary=el(head,"div","Checking local status…","health-summary");
