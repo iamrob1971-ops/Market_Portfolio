@@ -187,6 +187,12 @@ header h1{font-size:22px;margin:0}header small{color:#b6c8da}main{max-width:1280
 .holding-metric-dialog h3{margin:0 0 10px;font-size:17px}
 .holding-metric-dialog p{line-height:1.55;margin:0 0 16px}
 .holding-metric-dialog form{text-align:right}
+#yearEndPositionsDialog #yearEndStatus{background:#243449;color:#e5edf7;border:1px solid #52677e;padding:10px 14px;border-radius:9px;font-size:13px;font-weight:500}
+#yearEndPositionsDialog #yearEndStatus[data-state="success"]{background:#123c30;color:#baf7d4;border-color:#3c9971;font-weight:600}
+#yearEndPositionsDialog #yearEndStatus[data-state="error"]{background:#45252b;color:#ffd6d9;border-color:#bd6570}
+#yearEndPositionsDialog #yearEndStatus[data-state="pending"]{background:#44351b;color:#ffe4a3;border-color:#9f7b38}
+#yearEndPositionsDialog .btn:disabled{opacity:.45;cursor:not-allowed}
+
 .holdings-metrics-table tfoot td{font-weight:750;border-top:2px solid var(--border);white-space:nowrap}.holdings-dark .holdings-metrics-table tfoot td{border-color:#2d3c4d}
 
 .combined-account-details{display:block;font-size:11px;margin-top:3px;white-space:normal;min-width:0;color:inherit}
@@ -802,6 +808,13 @@ function yearEndBrokerageReview(data,w){
  const stalePositions=data.records.filter(r=>!r[9]||r[9].slice(0,10)<w.final||r[5]===null||r[6]===null).length;
  return {staleAccounts,stalePositions};
 }
+function yearEndActionMode(saved,canCapture,replacement,recapture){
+ if(!canCapture)return null;
+ if(!saved)return "new";
+ if(recapture?.allowed)return "cloud";
+ if(replacement?.allowed)return "local";
+ return null;
+}
 function openYearEndPositions(){
  let dlg=$("yearEndPositionsDialog");if(!dlg){dlg=document.createElement("dialog");dlg.id="yearEndPositionsDialog";dlg.className="holding-metric-dialog";dlg.style.width="min(720px,calc(100vw - 32px))";dlg.setAttribute("aria-label","Year-end position checkpoint");document.body.append(dlg);}
  const w=yearEndWindow(),saved=state.yearEndPositions?.[w.year],years=Object.keys(state.yearEndPositions||{}).sort().reverse(),hidden=!!state.dashboardPrivacyHidden,sync=window.marketConfigSync;
@@ -812,33 +825,36 @@ function openYearEndPositions(){
  const currentAccounts=accounts().filter(a=>a.connected),formatTime=v=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString():"Unavailable";
  const snapshotReview=currentAccounts.length?'<details'+(saved?" open":"")+'><summary>Current brokerage snapshot timestamps</summary><p>Check actual snapshot as-of dates, not just retrieval times. A price refresh does not refresh brokerage holdings.</p>'+table(["Account","Broker snapshot as of","Last retrieved"],currentAccounts.map(a=>'<tr>'+td(esc(label(a)))+td(esc(formatTime(a.connected?.asOf)))+td(esc(formatTime(a.connected?.syncedAt)))+'</tr>'))+'</details>':"";
  const scopeWarning=filter!=="mine"?"Switch to My Portfolio before capturing.":hidden?"Show balances before capturing.":!w.eligible?(w.day>=w.next?"The capture window has closed; do not use current holdings as a historical baseline.":"Capture is not yet available for this year-end."):"";
- const statusText=scopeWarning||(saved?(replacement?.allowed?replacement.reason:recapture?.reason||replacement?.reason||"Baseline already captured; it will not be silently overwritten."):"Ready to capture after verifying positions and prices.");
+ const actionMode=yearEndActionMode(saved,canCapture,replacement,recapture);
+ const statusText=scopeWarning||(saved?(actionMode==="local"?"Local capture not yet synchronized. Replace only if correction is needed.":actionMode==="cloud"?"Saved to SharePoint. Recapture only if correction is needed; this updates both copies.":recapture?.reason||replacement?.reason||"Baseline already captured; it will not be silently overwritten."):"Ready to capture after verifying positions and prices.");
  const savedSummary=saved?'<p><strong>Saved capture:</strong> '+esc(formatTime(saved.capturedAt))+' · '+saved.records.length+' positions · '+esc(sync?.yearEndStatus?.(w.year)||"Local")+(recapture?.revision?' · Revision '+recapture.revision:"")+'</p>':"";
- const actionButtons=saved?'<button type="button" class="btn" id="yearEndReplace" '+(!canCapture||!replacement?.allowed?'disabled':'')+'>Replace local baseline</button><button type="button" class="btn" id="yearEndRecapture" '+(!canCapture||!recapture?.allowed?'disabled':'')+'>Recapture synchronized baseline</button>':'<button type="button" class="btn" id="yearEndCapture" '+(!canCapture?'disabled':'')+'>Capture '+w.year+' baseline</button>';
- dlg.innerHTML='<h3>Year-end position checkpoint · '+w.year+'</h3><p>Opening baseline for '+(w.year+1)+' performance. Separate from the portfolio-value checkpoint.</p>'+savedSummary+'<p id="yearEndStatus" role="status" class="note">'+esc(statusText)+'</p><div class="actions">'+actionButtons+'<button type="button" class="btn secondary" id="yearEndClose">Close</button></div><p>Capture after the final U.S. session on '+esc(w.final)+' at 4 PM Eastern, before the next trading session. Refresh broker holdings and prices first. This is a user-confirmed snapshot, not independently verified official closing prices.</p><p>Scope: My Portfolio. Saves positions, share quantities, broker basis, estimated market value, native price/FX and source timestamps to private SharePoint configuration (and locally).</p>'+(existing?'<strong>Saved baselines</strong><ul>'+existing+'</ul>':'')+snapshotReview;
+ const actions={new:{id:"yearEndCapture",label:"Capture "+w.year+" baseline",tip:"Save the current positions as the opening baseline and synchronize when connected."},local:{id:"yearEndReplace",label:"Replace local baseline",tip:"Only for an unsynchronized local capture. Replaces the pending upload; does not update SharePoint yet."},cloud:{id:"yearEndRecapture",label:"Recapture synchronized baseline",tip:"Correct the existing SharePoint baseline and this device together. No separate local replacement is needed."}};
+ const action=actions[actionMode];
+ const actionButtons=action?'<button type="button" class="btn" id="'+action.id+'" title="'+esc(action.tip)+'">'+esc(action.label)+'</button>':"";
+ dlg.innerHTML='<h3>Year-end position checkpoint · '+w.year+'</h3><p>Opening baseline for '+(w.year+1)+' performance. Separate from the portfolio-value checkpoint.</p>'+savedSummary+'<p id="yearEndStatus" role="status" data-state="'+(actionMode==="cloud"?"success":actionMode==="local"?"pending":"info")+'">'+esc(statusText)+'</p><div class="actions">'+actionButtons+'<button type="button" class="btn secondary" id="yearEndClose">Close</button></div><p>Capture after the final U.S. session on '+esc(w.final)+' at 4 PM Eastern, before the next trading session. Refresh broker holdings and prices first. This is a user-confirmed snapshot, not independently verified official closing prices.</p><p>Scope: My Portfolio. Saves positions, share quantities, broker basis, estimated market value, native price/FX and source timestamps to private SharePoint configuration (and locally).</p>'+(existing?'<strong>Saved baselines</strong><ul>'+existing+'</ul>':'')+snapshotReview;
 
  $("yearEndClose").onclick=()=>dlg.close();
  const capture=async mode=>{
  const replacing=mode!=="new",cloud=mode==="cloud";
  const status=$("yearEndStatus"),btn=$(cloud?"yearEndRecapture":replacing?"yearEndReplace":"yearEndCapture"),current=yearEndWindow(),oldSaved=state.yearEndPositions?.[w.year];
- if(!current.eligible||current.year!==w.year||filter!=="mine"||state.dashboardPrivacyHidden||(!replacing&&oldSaved)||replacing&&(!oldSaved||oldSaved.capturedAt!==saved?.capturedAt)){status.textContent="The capture window, selected portfolio or saved baseline changed. Reopen and review.";return;}
- if(sync?.yearEndConflict?.(w.year)){status.textContent="Resolve the SharePoint baseline conflict first.";return;}
- if(replacing){const check=cloud?sync?.yearEndRecaptureStatus?.(w.year):sync?.yearEndReplacementStatus?.(w.year);if(!check?.allowed){status.textContent=check?.reason||"Local replacement unavailable. Reopen after refreshing the app.";btn.disabled=true;return;}}
- const data=yearEndPositionRecord(w);if(!validYearEnd(data)){status.textContent="No positions or checkpoint exceeds the supported configuration size. Nothing saved.";return;}
+ if(!current.eligible||current.year!==w.year||filter!=="mine"||state.dashboardPrivacyHidden||(!replacing&&oldSaved)||replacing&&(!oldSaved||oldSaved.capturedAt!==saved?.capturedAt)){status.dataset.state="error";status.textContent="The capture window, selected portfolio or saved baseline changed. Reopen and review.";return;}
+ if(sync?.yearEndConflict?.(w.year)){status.dataset.state="error";status.textContent="Resolve the SharePoint baseline conflict first.";return;}
+ if(replacing){const check=cloud?sync?.yearEndRecaptureStatus?.(w.year):sync?.yearEndReplacementStatus?.(w.year);if(!check?.allowed){status.dataset.state="error";status.textContent=check?.reason||"Local replacement unavailable. Reopen after refreshing the app.";btn.disabled=true;return;}}
+ const data=yearEndPositionRecord(w);if(!validYearEnd(data)){status.dataset.state="error";status.textContent="No positions or checkpoint exceeds the supported configuration size. Nothing saved.";return;}
  const review=yearEndBrokerageReview(data,w),warnings=review.stalePositions+" position(s) have older/missing timestamps, basis or values. "+review.staleAccounts.length+" connected account snapshot(s) have older/missing source dates"+(review.staleAccounts.length?": "+review.staleAccounts.map(a=>a[2]).join(", "):"")+".";
  const question=replacing?(cloud?"Recapture the synchronized "+w.final+" baseline?":"Replace the unsynchronized local "+w.final+" baseline?")+"\nPrevious capture: "+new Date(oldSaved.capturedAt).toLocaleString()+" ("+oldSaved.records.length+" positions).\nReplacement: "+new Date(data.capturedAt).toLocaleString()+" ("+data.records.length+" positions).\n"+warnings+"\n"+(cloud?"This updates the existing SharePoint record and increments its revision. No other records will be changed.":"The pending upload will be replaced. No SharePoint write is made by this button; an existing cloud baseline is protected.")+" Confirm these are the intended year-end positions.":"Save "+data.records.length+" position(s) as the "+w.final+" year-end baseline? "+warnings+" Confirm this is the intended year-end snapshot and authorize position-level details in your private SharePoint configuration. No financial transactions will be changed.";
  const oldKeys=new Set(oldSaved?.records.map(r=>JSON.stringify([r[0],r[1],r[2],r[3]]))||[]),labels=new Map(data.accounts.map(a=>[a[0],a[2]])),added=[...new Set(data.records.filter(r=>!oldKeys.has(JSON.stringify([r[0],r[1],r[2],r[3]]))).map(r=>labels.get(r[0])+" · "+r[1]))];
  const changes=replacing&&added.length?"\nNew securities in capture: "+added.slice(0,12).join("; ")+(added.length>12?" …":""):"";
  if(!confirm(question+changes))return;
- btn.disabled=true;
+ btn.disabled=true;status.dataset.state="pending";
  try{
-  if(cloud){status.textContent="Saving corrected baseline to SharePoint and verifying readback…";const result=await sync.recaptureSyncedYearEnd(w.year,oldSaved.capturedAt,data);openYearEndPositions();dlg.scrollTop=0;$("yearEndStatus").textContent="SUCCESS · SharePoint baseline recaptured and verified · Revision "+result.revision+" · "+data.records.length+" positions · captured "+formatTime(data.capturedAt)+". Previous capture: "+formatTime(oldSaved.capturedAt)+".";return;}
-  if(replacing){await sync.replacePendingYearEnd(w.year,oldSaved.capturedAt,data);openYearEndPositions();$("yearEndStatus").textContent="Replacement saved locally · "+data.records.length+" positions · pending SharePoint synchronization. Connect or retry configuration sync when ready.";return;}
+  if(cloud){status.textContent="Saving corrected baseline to SharePoint and verifying readback…";const result=await sync.recaptureSyncedYearEnd(w.year,oldSaved.capturedAt,data);openYearEndPositions();dlg.scrollTop=0;$("yearEndStatus").dataset.state="success";$("yearEndStatus").textContent="SUCCESS · SharePoint baseline recaptured and verified · Revision "+result.revision+" · "+data.records.length+" positions · captured "+formatTime(data.capturedAt)+". Previous capture: "+formatTime(oldSaved.capturedAt)+".";return;}
+  if(replacing){await sync.replacePendingYearEnd(w.year,oldSaved.capturedAt,data);openYearEndPositions();$("yearEndStatus").dataset.state="pending";$("yearEndStatus").textContent="Replacement saved locally · "+data.records.length+" positions · pending SharePoint synchronization. Connect or retry configuration sync when ready.";return;}
   const old=state.yearEndPositions;state.yearEndPositions={...(old||{}),[w.year]:data};if(!sync?.markYearEnd?.(w.year)){state.yearEndPositions=old;throw Error("Could not queue baseline for synchronization.");}
   await save();status.textContent="Baseline saved locally. Synchronizing…";await sync.syncYearEnd();openYearEndPositions();$("yearEndStatus").textContent=sync.yearEndStatus(w.year)+" · "+data.records.length+" positions.";
- }catch(e){status.textContent=e.message;btn.disabled=cloud?!sync?.yearEndRecaptureStatus?.(w.year)?.allowed:replacing?!sync?.yearEndReplacementStatus?.(w.year)?.allowed:!!state.yearEndPositions?.[w.year];}
+ }catch(e){status.dataset.state="error";status.textContent=e.message;btn.disabled=cloud?!sync?.yearEndRecaptureStatus?.(w.year)?.allowed:replacing?!sync?.yearEndReplacementStatus?.(w.year)?.allowed:!!state.yearEndPositions?.[w.year];}
  };
- if(saved){$("yearEndReplace").onclick=()=>void capture("local");$("yearEndRecapture").onclick=()=>void capture("cloud");}else $("yearEndCapture").onclick=()=>void capture("new");
+ if(action)$(action.id).onclick=()=>void capture(actionMode);
  if(!dlg.open)dlg.showModal();
 }
 document.addEventListener("click",e=>{if(e.target.closest("#yearEndPositionsOpen")){e.preventDefault();openYearEndPositions();}});

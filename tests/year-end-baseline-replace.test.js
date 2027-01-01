@@ -89,3 +89,17 @@ test("cloud recapture refuses disconnected or pending capture; UI exposes explic
  await assert.rejects(f.api.recaptureSyncedYearEnd(2026,old.capturedAt,baseline(27)),/Connect SharePoint/);
  assert.ok(index.includes("Recapture synchronized baseline"));assert.ok(index.includes("New securities in capture:"));assert.ok(index.includes("SUCCESS · SharePoint baseline recaptured and verified"));
 });
+
+test("year-end controls show exactly the applicable action, never a disabled alternative",()=>{
+ const c=vm.createContext({});vm.runInContext(section("function yearEndActionMode(","function openYearEndPositions("),c);
+ const mode=c.yearEndActionMode,yes={allowed:true},no={allowed:false};
+ assert.equal(mode(null,true,null,null),"new");
+ assert.equal(mode({},true,yes,no),"local");
+ assert.equal(mode({},true,no,yes),"cloud");
+ assert.equal(mode({},true,no,no),null);
+ assert.equal(mode({},false,no,yes),null);
+ assert.equal(mode({},false,yes,no),null);
+ assert.equal(mode(null,false,null,null),null);
+ assert.ok(index.includes("esc(action.tip)"));
+ assert.ok(index.includes('data-state="success"'));
+});
