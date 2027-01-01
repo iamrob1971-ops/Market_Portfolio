@@ -1463,7 +1463,7 @@ apply(document.body);
 const observer=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1)apply(node);});
 observer.observe(document.body,{childList:true,subtree:true});
 })();
-</script><script src="js/annual-performance.js?v=20270101-1"></script><script src="js/annual-performance-ui.js?v=20270101-1"></script><script src="js/portfolio-health.js?v=20270101-annual-1"></script><script>load().then(async()=>{window.marketSecurityNews?.refreshButtons();window.marketIntelligence?.refresh();await window.marketWatchlistAlerts?.seedCached();if(window.MarketSharePoint?.isConnected())void window.marketCheckpointPerformance?.sync()}).catch(e=>{console.error(e);alert("Local startup failed: "+e.message)});</script><script>
+</script><script src="js/annual-performance.js?v=20270101-1"></script><script src="js/annual-performance-ui.js?v=20270101-2"></script><script src="js/portfolio-health.js?v=20270101-annual-1"></script><script>load().then(async()=>{window.marketSecurityNews?.refreshButtons();window.marketIntelligence?.refresh();await window.marketWatchlistAlerts?.seedCached();if(window.MarketSharePoint?.isConnected())void window.marketCheckpointPerformance?.sync()}).catch(e=>{console.error(e);alert("Local startup failed: "+e.message)});</script><script>
 (()=>{"use strict";
  const key="MarketPortfolio.dashboardPrayer.v1",get=id=>document.getElementById(id);
  const view=get("dashboardPrayerText"),edit=get("dashboardPrayerEdit"),editor=get("dashboardPrayerEditor"),input=get("dashboardPrayerInput"),status=get("dashboardPrayerStatus");

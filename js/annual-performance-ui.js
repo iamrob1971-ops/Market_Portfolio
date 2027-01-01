@@ -13,7 +13,7 @@ const tone=v=>hidden()||v==null?"":v<0?"negative":v>0?"positive":"";
 const node=(p,tag,text,className)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(className)x.className=className;p.append(x);return x;};
 const actual=document.createElement("div");actual.id="annual-existing-income";while(host.firstChild)actual.append(host.firstChild);host.append(actual);
 const shell=document.createElement("div");shell.className="card annual-report";host.prepend(shell);
-shell.innerHTML='<div class="row"><h2>Income &amp; Performance</h2><button type="button" class="btn secondary" id="annual-refresh" title="Reload saved SharePoint transactions, not brokerage activity">Refresh saved history</button></div><div class="actions annual-tabs" role="group" aria-label="Income and performance views"><button type="button" class="btn" data-annual-view="summary">Summary</button><button type="button" class="btn secondary" data-annual-view="realized">Realized Gain/Loss</button><button type="button" class="btn secondary" data-annual-view="income">Income &amp; Cash Flows</button></div><div id="annual-report-panel"><div class="formgrid annual-filters"><label>Year<select id="annual-year"></select></label><label>Brokerage<select id="annual-broker"></select></label><label>Account<select id="annual-account"></select></label><label>Security<select id="annual-security"></select></label></div><p class="muted annual-status" id="annual-status" role="status"></p><div id="annual-output"></div></div>';
+shell.innerHTML='<div class="row"><h2>Income &amp; Performance</h2><div class="actions"><button type="button" class="btn" id="annual-connect" title="Connect to Microsoft for the saved SharePoint transaction ledger">Connect to Microsoft</button><button type="button" class="btn secondary" id="annual-refresh" title="Reload saved SharePoint transactions, not brokerage activity">Refresh saved history</button></div></div><div class="actions annual-tabs" role="group" aria-label="Income and performance views"><button type="button" class="btn" data-annual-view="summary">Summary</button><button type="button" class="btn secondary" data-annual-view="realized">Realized Gain/Loss</button><button type="button" class="btn secondary" data-annual-view="income">Income &amp; Cash Flows</button></div><div id="annual-report-panel"><div class="formgrid annual-filters"><label>Year<select id="annual-year"></select></label><label>Brokerage<select id="annual-broker"></select></label><label>Account<select id="annual-account"></select></label><label>Security<select id="annual-security"></select></label></div><p class="muted annual-status" id="annual-status" role="status"></p><div id="annual-output"></div></div>';
 const panel=$("annual-report-panel"),output=$("annual-output");
 function beginRender(){cache=new Map();}
 function report(y=currentYear()){
@@ -108,27 +108,43 @@ function realized(f){
  const foot=node(node(t,"tfoot"),"tr"),known=s.sales.filter(x=>x.gain!==null);
  node(foot,"th","Known totals");node(foot,"th","");node(foot,"th",fmt(known.length?vals(known,"cost"):null),"num");node(foot,"th",fmt(known.length?vals(known,"proceeds"):null),"num");node(foot,"th",fmt(s.realized)+(s.realizedPartial&&s.realized!=null&&!hidden()?" *":""),"num "+tone(s.realized));
 }
+function connectionControls(){
+ const connected=!!window.MarketSharePoint?.isConnected(),shown=view!=="income";
+ $("annual-connect").hidden=!shown||connected;
+ $("annual-refresh").hidden=!shown||!connected;
+ return connected;
+}
 function draw(){
+ const connected=connectionControls();
  if(!window.marketPortfolioLocalReady||view==="income"||!host.classList.contains("show"))return;
  try{
   const f=filters(),r=f.r,info=window.marketDashboardIncome?.performanceInfo?.()||{},scope=filter==="mine"?"My Portfolio":filter==="all"?"All portfolios (oversight)":"Selected owner";
-  $("annual-status").textContent=[scope,r.loaded?"Saved SharePoint activity"+(info.loadedAt?" · loaded "+new Date(info.loadedAt).toLocaleString():""):"No saved history loaded",info.loading?"Loading…":info.error||"",r.opening?"User-confirmed opening baseline "+r.opening.referenceDate:"No opening baseline for "+year,r.warnings.join(" "),"Recorded coverage is not independently verified. * Partial / estimated. — unavailable."].filter(Boolean).join(" · ");
+  $("annual-status").textContent=[scope,connected?"Microsoft SharePoint connected":$("marketSpStatus")?.textContent||"Microsoft sign-in required",r.loaded?"Saved SharePoint activity"+(info.loadedAt?" · loaded "+new Date(info.loadedAt).toLocaleString():""):"No saved history loaded",info.loading?"Loading…":info.error||"",r.opening?"User-confirmed opening baseline "+r.opening.referenceDate:"No opening baseline for "+year,r.warnings.join(" "),"Recorded coverage is not independently verified. * Partial / estimated. — unavailable."].filter(Boolean).join(" · ");
   $("annual-refresh").disabled=!!info.loading;
   output.replaceChildren();if(view==="summary")summary(f);else realized(f);
  }catch(e){console.error("Annual report",e);output.replaceChildren();node(output,"p","Annual report could not be calculated: "+e.message,"negative");}
 }
 function open(v=view){
- view=v;actual.hidden=v!=="income";panel.hidden=v==="income";$("annual-refresh").hidden=v==="income";
+ view=v;actual.hidden=v!=="income";panel.hidden=v==="income";connectionControls();
  for(const b of shell.querySelectorAll("[data-annual-view]")){const active=b.dataset.annualView===v;b.classList.toggle("secondary",!active);b.setAttribute("aria-pressed",String(active));}
- if(v!=="income"){draw();if(window.marketSharePoint?.isConnected()&&!Array.isArray(window.marketDashboardIncome?.performanceRows()))void window.marketDashboardIncome?.loadArchive();}
+ if(v!=="income"){draw();if(window.MarketSharePoint?.isConnected()&&!Array.isArray(window.marketDashboardIncome?.performanceRows()))void window.marketDashboardIncome?.loadArchive();}
 }
 for(const b of shell.querySelectorAll("[data-annual-view]"))b.onclick=()=>open(b.dataset.annualView);
-$("annual-refresh").onclick=()=>{if(!window.marketSharePoint?.isConnected()){toast("Connect to SharePoint first.");return;}void window.marketDashboardIncome?.loadArchive(true);};
+$("annual-refresh").onclick=()=>{if(!window.MarketSharePoint?.isConnected()){draw();return;}void window.marketDashboardIncome?.loadArchive(true);};
+$("annual-connect").onclick=async()=>{
+ if(window.MarketSharePoint?.isConnected()){draw();return;}
+ const button=$("marketSpConnect");
+ if(!button||typeof button.onclick!=="function"){toast("Open the SharePoint tab to connect to Microsoft.");return;}
+ if(button.disabled){draw();toast("Microsoft connection is being checked or another operation is running. Try again shortly.");return;}
+ $("annual-connect").disabled=true;
+ try{await button.onclick();}finally{$("annual-connect").disabled=false;draw();}
+};
 $("annual-year").onchange=e=>{year=Number(e.target.value);draw();};
 $("annual-broker").onchange=e=>{broker=e.target.value;account="";security="";draw();};
 $("annual-account").onchange=e=>{account=e.target.value;security="";draw();};
 $("annual-security").onchange=e=>{security=e.target.value;draw();};
-window.addEventListener("market-sp-connected",()=>{if(host.classList.contains("show")&&view!=="income")void window.marketDashboardIncome?.loadArchive();});
+window.addEventListener("market-sp-connected",()=>{draw();if(host.classList.contains("show")&&view!=="income")void window.marketDashboardIncome?.loadArchive();});
+window.addEventListener("market-sp-disconnected",draw);
 window.marketAnnualPerformance={keys,beginRender,report,positionResults,combined,metric,markup,draw,open,onTab:()=>open(view)};
 open("summary");
 })();
